@@ -1,0 +1,49 @@
+{
+  "name": "metaverse-vegetation",
+  "version": "0.1.0",
+  "description": "ES module Three.js point-based vegetation rendering with PBR instanced sprite parts for grasses, flowers, shrubs, trees, firs, and bamboo",
+  "type": "module",
+  "sideEffects": false,
+  "author": "Richard Anaya",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/richardanaya/metaverse-vegetation.git"
+  },
+  "homepage": "https://github.com/richardanaya/metaverse-vegetation#readme",
+  "bugs": {
+    "url": "https://github.com/richardanaya/metaverse-vegetation/issues"
+  },
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "textures/",
+    "LICENSE",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "three": ">=0.160.0"
+  },
+  "keywords": [
+    "three",
+    "threejs",
+    "vegetation",
+    "trees",
+    "grass",
+    "flowers",
+    "bamboo",
+    "forest",
+    "instancing",
+    "metaverse",
+    "webgl",
+    "procedural"
+  ]
+}
