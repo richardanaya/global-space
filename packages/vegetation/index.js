@@ -1,33 +1,52 @@
 /**
- * metaverse-vegetation — efficient point-based vegetation rendering for Three.js.
+ * metaverse-vegetation — efficient point-based vegetation rendering for Three.js WebGPU/TSL.
  *
  * The core abstraction is "vegetation at points". A point is just a position plus
  * optional kind, scale, rotation, color, and per-instance metadata. Terrain is not
  * assumed; use any placement system you want and pass the resulting points here.
  */
 
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
+import {
+  uniform,
+  texture,
+  instancedBufferAttribute,
+  vec3,
+  vec4,
+  float,
+  sin,
+  mix,
+  dot,
+  normalize,
+  saturate,
+  max,
+  positionLocal,
+  normalWorld,
+  uv,
+} from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+const textureUrl = (file) => new URL(`./textures/${file}`, import.meta.url).href;
+
 export const DEFAULT_TEXTURE_URLS = Object.freeze({
-  leaf: './textures/leaf-cluster.png',
-  branch: './textures/branch.png',
-  grass: './textures/grass-blades.png',
-  meadowGrass: './textures/meadow-grass.png',
-  dryGrass: './textures/dry-grass.png',
-  flower: './textures/flower-head.png',
-  flowerStem: './textures/flower-stems.png',
-  flowerWhite: './textures/flower-white.png',
-  flowerPurple: './textures/flower-purple.png',
-  pine: './textures/pine-needles.png',
-  fern: './textures/fern.png',
-  shrub: './textures/shrub.png',
-  shrubBase: './textures/shrub-base.png',
-  berries: './textures/berries.png',
-  autumn: './textures/autumn-leaves.png',
-  broadleaf: './textures/broadleaf-canopy.png',
-  bambooStalk: './textures/bamboo-stalks.png',
-  bambooLeaf: './textures/bamboo-leaves.png',
+  leaf: textureUrl('leaf-cluster.png'),
+  branch: textureUrl('branch.png'),
+  grass: textureUrl('grass-blades.png'),
+  meadowGrass: textureUrl('meadow-grass.png'),
+  dryGrass: textureUrl('dry-grass.png'),
+  flower: textureUrl('flower-head.png'),
+  flowerStem: textureUrl('flower-stems.png'),
+  flowerWhite: textureUrl('flower-white.png'),
+  flowerPurple: textureUrl('flower-purple.png'),
+  pine: textureUrl('pine-needles.png'),
+  fern: textureUrl('fern.png'),
+  shrub: textureUrl('shrub.png'),
+  shrubBase: textureUrl('shrub-base.png'),
+  berries: textureUrl('berries.png'),
+  autumn: textureUrl('autumn-leaves.png'),
+  broadleaf: textureUrl('broadleaf-canopy.png'),
+  bambooStalk: textureUrl('bamboo-stalks.png'),
+  bambooLeaf: textureUrl('bamboo-leaves.png'),
 });
 
 export const VEGETATION_KINDS = Object.freeze({
@@ -225,13 +244,17 @@ function pointPosition(point, out) {
 }
 
 function vector2From(direction) {
-  if (Array.isArray(direction)) return new THREE.Vector2(direction[0], direction[1]).normalize();
-  return new THREE.Vector2(direction?.x ?? 1, direction?.y ?? 0).normalize();
+  const v = Array.isArray(direction)
+    ? new THREE.Vector2(direction[0] ?? 1, direction[1] ?? 0)
+    : new THREE.Vector2(direction?.x ?? 1, direction?.y ?? 0);
+  return v.lengthSq() > 1e-8 ? v.normalize() : v.set(1, 0);
 }
 
 function vector3From(direction) {
-  if (Array.isArray(direction)) return new THREE.Vector3(direction[0], direction[1], direction[2]).normalize();
-  return new THREE.Vector3(direction?.x ?? 0, direction?.y ?? 1, direction?.z ?? 0).normalize();
+  const v = Array.isArray(direction)
+    ? new THREE.Vector3(direction[0] ?? 0, direction[1] ?? 1, direction[2] ?? 0)
+    : new THREE.Vector3(direction?.x ?? 0, direction?.y ?? 1, direction?.z ?? 0);
+  return v.lengthSq() > 1e-8 ? v.normalize() : v.set(0, 1, 0);
 }
 
 function normalizePoint(point, index) {
@@ -291,10 +314,9 @@ function jitterColor(base, rng, amount = 0.08) {
   return color;
 }
 
-function makeMaterial({ map, alphaTest, windDirection, windSpeed, sunDirection, materialOptions }) {
-  const material = new THREE.MeshStandardMaterial({
+function makeMaterial({ map, alphaTest, uniforms, windScale = 1, originAttr, materialOptions }) {
+  const material = new THREE.MeshStandardNodeMaterial({
     color: 0xffffff,
-    map,
     transparent: false,
     alphaTest,
     depthWrite: true,
@@ -304,25 +326,29 @@ function makeMaterial({ map, alphaTest, windDirection, windSpeed, sunDirection, 
     envMapIntensity: materialOptions.envMapIntensity,
     side: THREE.DoubleSide,
   });
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = { value: 0 };
-    shader.uniforms.uWindDirection = { value: windDirection.clone() };
-    shader.uniforms.uWindSpeed = { value: windSpeed };
-    shader.uniforms.uSunDirection = { value: sunDirection.clone() };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform vec2 uWindDirection;\nuniform float uWindSpeed;')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
-        float sway = sin(uTime * 1.7 + instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.23);
-        transformed.xz += normalize(uWindDirection) * sway * uWindSpeed * position.y;
-      `);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSunDirection;')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        float vegetationSun = clamp(dot(normalize(vNormal), normalize(uSunDirection)) * 0.5 + 0.5, 0.0, 1.0);
-        diffuseColor.rgb *= mix(0.72, 1.12, vegetationSun);
-      `);
-    material.userData.shader = shader;
-  };
+
+  // InstancedMesh transforms positionLocal before material.positionNode runs,
+  // so positionLocal is already in layer-local/world space. Subtracting the
+  // per-instance base origin gives height above ground (0 at roots) and a
+  // stable spatial phase per instance, while offsetting XZ in world wind space.
+  const aOrigin = instancedBufferAttribute(originAttr, 'vec3');
+  const heightAboveBase = max(positionLocal.y.sub(aOrigin.y), float(0.0));
+  const swayPhase = aOrigin.x.mul(0.31).add(aOrigin.z.mul(0.23));
+  const sway = sin(uniforms.uTime.mul(1.7).add(swayPhase));
+  const swayAmount = sway.mul(uniforms.uWindSpeed).mul(float(windScale)).mul(heightAboveBase);
+  const windOffset = uniforms.uWindDirection.mul(swayAmount);
+  material.positionNode = positionLocal.add(vec3(windOffset.x, float(0.0), windOffset.y));
+
+  // Sample sprite RGBA and apply half-Lambert sun wrap tinting.
+  // MeshStandardNodeMaterial automatically multiplies mesh.instanceColor onto
+  // colorNode and discards alpha <= alphaTest.
+  const texSample = map ? texture(map, uv()) : vec4(1.0, 1.0, 1.0, 1.0);
+  const vegetationSun = saturate(dot(normalize(normalWorld), normalize(uniforms.uSunDirection)).mul(0.5).add(0.5));
+  const sunTint = mix(float(0.72), float(1.12), vegetationSun);
+  material.colorNode = vec4(texSample.rgb.mul(sunTint), texSample.a);
+
+  material.userData.windScale = windScale;
+  material.userData.uniforms = uniforms;
   return material;
 }
 
@@ -445,6 +471,9 @@ export class VegetationLayer {
     this.kinds = kinds;
     this.textureUrls = { ...DEFAULT_TEXTURE_URLS, ...textureUrls };
     this.textures = textures;
+    this._externalTextures = Boolean(textures);
+    this._textureLoader = null;
+    this._textureCache = {};
     this.seed = seed;
     this.alphaTest = alphaTest;
     this.sunDirection = vector3From(sunDirection);
@@ -455,6 +484,12 @@ export class VegetationLayer {
     this.onMesh = onMesh;
     this.group = new THREE.Group();
     this.group.name = 'vegetation';
+    this._uniforms = {
+      uTime: uniform(0),
+      uWindDirection: uniform(this.windDirection.clone()),
+      uWindSpeed: uniform(this.windSpeed),
+      uSunDirection: uniform(this.sunDirection.clone()),
+    };
     this._meshes = [];
     this._materials = [];
     this._geometries = [];
@@ -490,36 +525,25 @@ export class VegetationLayer {
   }
 
   update(time = 0) {
-    for (const material of this._materials) {
-      if (material.userData.shader) material.userData.shader.uniforms.uTime.value = time;
-    }
+    this._uniforms.uTime.value = time;
     return this;
   }
 
   setSunDirection(direction) {
     this.sunDirection.copy(vector3From(direction));
-    for (const material of this._materials) {
-      const uniforms = material.userData.shader?.uniforms;
-      if (uniforms?.uSunDirection) uniforms.uSunDirection.value.copy(this.sunDirection);
-    }
+    this._uniforms.uSunDirection.value.copy(this.sunDirection);
     return this;
   }
 
   setWindDirection(direction) {
     this.windDirection.copy(vector2From(direction));
-    for (const material of this._materials) {
-      const uniforms = material.userData.shader?.uniforms;
-      if (uniforms?.uWindDirection) uniforms.uWindDirection.value.copy(this.windDirection);
-    }
+    this._uniforms.uWindDirection.value.copy(this.windDirection);
     return this;
   }
 
   setWindSpeed(speed) {
     this.windSpeed = Math.max(0, speed);
-    for (const material of this._materials) {
-      const uniforms = material.userData.shader?.uniforms;
-      if (uniforms?.uWindSpeed) uniforms.uWindSpeed.value = this.windSpeed * (material.userData.windScale ?? 1);
-    }
+    this._uniforms.uWindSpeed.value = this.windSpeed;
     return this;
   }
 
@@ -536,20 +560,19 @@ export class VegetationLayer {
     return this;
   }
 
-  _loadTextures() {
-    if (this.textures) return this.textures;
-    const loader = new THREE.TextureLoader();
-    const textures = {};
-    for (const [key, url] of Object.entries(this.textureUrls)) {
-      textures[key] = textureLoaderLoad(loader, url, this.textureFiltering);
-      if (textures[key]) this._textures.push(textures[key]);
+  _getTexture(key) {
+    if (!key) return null;
+    if (this.textures && key in this.textures) return this.textures[key];
+    if (!this._textureLoader) this._textureLoader = new THREE.TextureLoader();
+    if (!(key in this._textureCache)) {
+      const tex = textureLoaderLoad(this._textureLoader, this.textureUrls[key], this.textureFiltering);
+      this._textureCache[key] = tex;
+      if (tex) this._textures.push(tex);
     }
-    this.textures = textures;
-    return textures;
+    return this._textureCache[key];
   }
 
   _build() {
-    const textures = this._loadTextures();
     const buckets = new Map();
     const rng = mulberry32((this.seed | 0) ^ 0xa53c9e1d);
     const position = new THREE.Vector3();
@@ -573,9 +596,10 @@ export class VegetationLayer {
         scale.set(widthScale * (role.scale ?? 1), heightScale * (role.scale ?? 1), widthScale * (role.scale ?? 1));
         matrix.compose(position, quaternion, scale);
         const key = `${point.kind}:${role.role}:${role.texture}:${role.width}:${role.height}:${role.planes ?? 1}:${role.y ?? 0}`;
-        if (!buckets.has(key)) buckets.set(key, { kind, role, matrices: [], colors: [] });
+        if (!buckets.has(key)) buckets.set(key, { kind, role, matrices: [], colors: [], origins: [] });
         const bucket = buckets.get(key);
         bucket.matrices.push(matrix.clone());
+        bucket.origins.push(position.x, position.y, position.z);
         const colorBase = point.color ?? (role.role === 'branch' ? kind.trunk : role.role === 'flower' ? kind.accent : kind.color);
         bucket.colors.push(jitterColor(colorBase ?? 0xffffff, rng));
       }
@@ -583,15 +607,17 @@ export class VegetationLayer {
 
     for (const bucket of buckets.values()) {
       const geometry = crossedPlaneGeometry(bucket.role);
+      const originAttr = new THREE.InstancedBufferAttribute(new Float32Array(bucket.origins), 3);
+      geometry.setAttribute('aInstanceOrigin', originAttr);
+      const windScale = bucket.role.role === 'branch' ? 0.25 : 1;
       const material = makeMaterial({
-        map: textures[bucket.role.texture],
+        map: this._getTexture(bucket.role.texture),
         alphaTest: this.alphaTest,
-        windDirection: this.windDirection,
-        windSpeed: bucket.role.role === 'branch' ? this.windSpeed * 0.25 : this.windSpeed,
-        sunDirection: this.sunDirection,
+        uniforms: this._uniforms,
+        windScale,
+        originAttr,
         materialOptions: this.materialOptions,
       });
-      material.userData.windScale = bucket.role.role === 'branch' ? 0.25 : 1;
       const mesh = new THREE.InstancedMesh(geometry, material, bucket.matrices.length);
       mesh.name = `vegetation-${bucket.role.role}`;
       mesh.castShadow = bucket.kind.castShadow;
@@ -624,7 +650,8 @@ export class VegetationLayer {
     this._clear();
     for (const texture of this._textures) texture.dispose();
     this._textures = [];
-    this.textures = null;
+    this._textureCache = {};
+    if (!this._externalTextures) this.textures = null;
     if (this.scene) this.scene.remove(this.group);
     this._ready = false;
   }

@@ -10,13 +10,16 @@ This package does not assume a terrain implementation. A terrain, navmesh, biome
 npm install metaverse-vegetation three
 ```
 
-Requires `three` >= 0.160. The module imports `three/addons/utils/BufferGeometryUtils.js`.
+Requires `three` `^0.185.0` with `WebGPURenderer` (`three/webgpu`, which automatically falls back to WebGL2 when WebGPU is unavailable) and `three/tsl`. The module also imports `three/addons/utils/BufferGeometryUtils.js`.
 
 ## Usage
 
 ```js
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { VegetationLayer } from 'metaverse-vegetation';
+
+const renderer = new THREE.WebGPURenderer({ antialias: true });
+await renderer.init();
 
 const scene = new THREE.Scene();
 
@@ -30,11 +33,10 @@ const points = [
 const vegetation = new VegetationLayer({ scene, points }).init();
 vegetation.setSunDirection([0.35, 0.8, 0.45]).setWind(25, 0.08);
 
-function animate(time) {
-  vegetation.update(time / 1000); // optional wind sway
+renderer.setAnimationLoop((time) => {
+  vegetation.update(time / 1000); // TSL wind sway
   renderer.render(scene, camera);
-  requestAnimationFrame(animate);
-}
+});
 ```
 
 ## Sun And Wind
@@ -100,7 +102,7 @@ const terrainPoints = createVegetationPointsFromHeightMap({
 
 ## PBR Materials
 
-Plant parts use `THREE.MeshStandardMaterial` by default, so they participate in PBR lighting, shadows, fog, and environment lighting. Tune the shared material response per layer:
+Plant parts use `THREE.MeshStandardNodeMaterial` with TSL nodes (`positionNode` for world-aligned instanced wind sway and `colorNode` for alpha-tested sprite sampling plus half-Lambert sun wrap lighting), so they participate in PBR lighting, shadows, fog, and environment lighting under `WebGPURenderer` (WebGPU or WebGL2 fallback). Tune the shared material response per layer:
 
 ```js
 new VegetationLayer({
@@ -156,7 +158,7 @@ The package ships generated transparent PNG sprite parts in `textures/`:
 | `textures/bamboo-stalks.png` | Segmented bamboo stalk clusters |
 | `textures/bamboo-leaves.png` | Bamboo leaf clusters |
 
-By default, `VegetationLayer` loads `./textures/...`, which is correct when the package is served from its root. In examples or bundlers, pass explicit URLs if needed:
+By default, `DEFAULT_TEXTURE_URLS` resolves `./textures/...` relative to the module via `import.meta.url`, so sprite PNGs load automatically from any host page. You can still override `textureUrls` explicitly if needed:
 
 ```js
 new VegetationLayer({
