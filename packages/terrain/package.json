@@ -1,0 +1,50 @@
+{
+  "name": "metaverse-terrain",
+  "version": "0.4.1",
+  "description": "ES module Three.js terrain heightfield with PBR texture blending, animated water, and brush editing",
+  "type": "module",
+  "sideEffects": false,
+  "author": "Richard Anaya",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/richardanaya/metaverse-terrain.git"
+  },
+  "homepage": "https://github.com/richardanaya/metaverse-terrain#readme",
+  "bugs": {
+    "url": "https://github.com/richardanaya/metaverse-terrain/issues"
+  },
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./texture/*": "./texture/*"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "texture/",
+    "LICENSE",
+    "ASSET_LICENSES.md",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "three": ">=0.160.0"
+  },
+  "keywords": [
+    "three",
+    "threejs",
+    "terrain",
+    "heightmap",
+    "metaverse",
+    "webgpu",
+    "webgl",
+    "tsl",
+    "shader",
+    "pbr",
+    "normal-map"
+  ]
+}
