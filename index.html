@@ -1172,7 +1172,7 @@
     import { CelestialBodies } from 'metaverse-celestial';
     import { MultiplayerManager } from './multiplayer.js';
     import { WorldIO } from './worldIO.js';
-    import { ProceduralGrass } from './metaverseGrass.js';
+    import { VegetationLayer, createVegetationPointsFromHeightMap } from 'metaverse-vegetation';
     import { resolveAgentName } from './agentName.js';
 
     // Local assets from in-repo packages (mesh parts, skin textures, terrain
@@ -1555,15 +1555,85 @@
     });
     scene.add(terrain.group);
 
-    // Ghost-of-Tsushima-inspired first pass: procedural instanced grass cards,
-    // restricted to metaverse-terrain's configured grass height band only.
-    const grass = new ProceduralGrass({ scene, terrain, count: 400000, seed: 42, wind: worldWind, animate: false });
+    // Instanced WebGPU/TSL vegetation (grasses, wildflowers, ferns, bushes),
+    // restricted to metaverse-terrain's configured grass height band.
+    const VEGETATION_CANDIDATES = 32000;
+    const VEGETATION_SEED = 42;
+    const VEGETATION_MIX = [
+      { kind: 'grass', weight: 7.0, height: [0.28, 0.60], width: [0.65, 1.15] },
+      { kind: 'meadowGrass', weight: 6.0, height: [0.34, 0.75], width: [0.70, 1.20] },
+      { kind: 'fern', weight: 0.9, height: [0.32, 0.68], width: [0.68, 1.10] },
+      { kind: 'flower', weight: 0.9, height: [0.24, 0.48], width: [0.60, 0.95] },
+      { kind: 'whiteFlower', weight: 0.85, height: [0.22, 0.46], width: [0.60, 0.95] },
+      { kind: 'purpleFlower', weight: 0.65, height: [0.22, 0.44], width: [0.55, 0.90] },
+      { kind: 'bush', weight: 0.25, height: [0.68, 1.30], width: [0.80, 1.30] },
+      { kind: 'shrub', weight: 0.25, height: [0.62, 1.20], width: [0.78, 1.25] },
+    ];
+    const sampleTerrainSlopeY = (t, x, z) => {
+      const { regionSize, samples, heightMap } = t;
+      const half = regionSize / 2;
+      const maxIdx = samples - 1;
+      const step = regionSize / maxIdx;
+      const sampleAt = (px, pz) => {
+        const fx = THREE.MathUtils.clamp(((px + half) / regionSize) * maxIdx, 0, maxIdx);
+        const fz = THREE.MathUtils.clamp(((pz + half) / regionSize) * maxIdx, 0, maxIdx);
+        const x0 = Math.floor(fx), z0 = Math.floor(fz);
+        const x1 = Math.min(maxIdx, x0 + 1), z1 = Math.min(maxIdx, z0 + 1);
+        const tx = fx - x0, tz = fz - z0;
+        const a = heightMap[z0 * samples + x0], b = heightMap[z0 * samples + x1];
+        const c = heightMap[z1 * samples + x0], d = heightMap[z1 * samples + x1];
+        return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a, b, tx), THREE.MathUtils.lerp(c, d, tx), tz);
+      };
+      const dx = (sampleAt(x + step, z) - sampleAt(x - step, z)) / (step * 2);
+      const dz = (sampleAt(x, z + step) - sampleAt(x, z - step)) / (step * 2);
+      return 1 / Math.hypot(dx, 1, dz);
+    };
+    const buildVegetationPoints = (t) => {
+      const { grassStart, grassEnd } = t.textureHeights;
+      const minWaterClearance = t.waterLevel + 0.08;
+      return createVegetationPointsFromHeightMap({
+        heightMap: t.heightMap,
+        samples: t.samples,
+        regionSize: t.regionSize,
+        count: VEGETATION_CANDIDATES,
+        seed: VEGETATION_SEED,
+        mix: VEGETATION_MIX,
+        filter: ({ x, y, z }) => {
+          if (y < grassStart || y > grassEnd) return false;
+          if (y <= minWaterClearance) return false;
+          return sampleTerrainSlopeY(t, x, z) >= 0.80;
+        },
+      });
+    };
+    const vegetation = new VegetationLayer({
+      scene,
+      points: buildVegetationPoints(terrain),
+      seed: VEGETATION_SEED,
+      sunDirection: worldSunDirection,
+      windDirection: worldWind.direction,
+      windSpeed: worldWind.speed,
+      onMesh: (mesh) => {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      },
+    }).init();
+    let vegetationRebuildTimer = null;
+    const scheduleVegetationRebuild = () => {
+      clearTimeout(vegetationRebuildTimer);
+      vegetationRebuildTimer = setTimeout(() => {
+        vegetation.setPoints(buildVegetationPoints(terrain));
+      }, 80);
+    };
     const emitTerrainHeightmapChange = terrain.emitHeightmapChange.bind(terrain);
-    let grassRebuildTimer = null;
     terrain.emitHeightmapChange = (...args) => {
       const result = emitTerrainHeightmapChange(...args);
-      clearTimeout(grassRebuildTimer);
-      grassRebuildTimer = setTimeout(() => grass.rebuild(), 80);
+      scheduleVegetationRebuild();
+      return result;
+    };
+    const setTerrainTextureHeights = terrain.setTextureHeights.bind(terrain);
+    terrain.setTextureHeights = (...args) => {
+      const result = setTerrainTextureHeights(...args);
+      scheduleVegetationRebuild();
       return result;
     };
 
@@ -1577,7 +1647,6 @@
       }
     });
     scene.add(avatar.group);
-    grass.focus = avatar.group;
     avatar.setBlinking(true);
 
     // Directional sunlight: matches the procedural sky sun for direct lighting.
@@ -1815,6 +1884,7 @@
       sunLight.color.copy(sunWarmColor).lerp(sunDayColor, THREE.MathUtils.smoothstep(worldSunDirection.y, 0.08, 0.55));
 
       terrain.setSunDirection(worldSunDirection);
+      vegetation.setSunDirection(worldSunDirection);
       clouds.setSunDirection(worldSunDirection);
       // Feed the sky sun to the celestial dome so it can skip the star/Milky Way
       // pipeline while the sun is up (stars are invisible against the lit sky).
@@ -1827,6 +1897,8 @@
       worldWind.direction.set(Math.cos(rad), Math.sin(rad)).normalize();
       terrain.setWindDirection(worldWind.direction);
       terrain.setWindSpeed(worldWind.speed);
+      vegetation.setWindDirection(worldWind.direction);
+      vegetation.setWindSpeed(worldWind.speed);
       clouds.setWindDirection(worldWind.direction);
       clouds.setWindSpeed(worldWind.speed);
       precipitation.setWindDirection(worldWind.direction);
@@ -1849,7 +1921,7 @@
         fpsAccum = 0;
       }
       terrain.update(clock.elapsedTime); // animate the water
-      grass.update(clock.elapsedTime);
+      vegetation.update(clock.elapsedTime);
       syncEnvironmentLighting();
       avatar.update(dt);                 // pose, physics, blink, look-at
       player.update(dt);                 // movement, grounding, chase camera
@@ -1865,7 +1937,7 @@
       postProcessing.render();
     });
 
-    window.__dbg = { player, avatar, avatarEditor, animEditor, skyEditor, camera, controls, terrain, grass, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection }; // TEMP debug handle
+    window.__dbg = { player, avatar, avatarEditor, animEditor, skyEditor, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection }; // TEMP debug handle
     // Everything is up — let the boot screen enable its ENTER button.
     window.__bootReady?.();
   </script>
