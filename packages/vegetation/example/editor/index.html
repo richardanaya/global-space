@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>metaverse-vegetation — point editor</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three/examples/jsm/",
+          "metaverse-vegetation": "../../index.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <canvas></canvas>
+    <aside class="panel">
+      <header>
+        <span class="eyebrow">Point Vegetation</span>
+        <h1>Scatter Editor</h1>
+        <p>Generate and tune vegetation points. No terrain assumptions.</p>
+      </header>
+
+      <label>
+        Ecosystem Preset
+        <select id="preset">
+          <option value="custom">Custom Mix</option>
+          <option value="beach">Sandy Beach</option>
+          <option value="meadow">Wild Meadow</option>
+          <option value="temperateForest">Temperate Forest</option>
+          <option value="rainforest">Rainforest</option>
+          <option value="bambooForest">Bamboo Forest</option>
+          <option value="pnwForest">Pacific Northwest</option>
+        </select>
+      </label>
+
+      <label>
+        Points <output id="countValue">1100</output>
+        <input id="count" type="range" min="100" max="7000" step="100" value="1100" />
+      </label>
+
+      <label>
+        Spread <output id="spreadValue">90</output>m
+        <input id="spread" type="range" min="20" max="160" step="5" value="90" />
+      </label>
+
+      <label>
+        Seed <output id="seedValue">12</output>
+        <input id="seed" type="range" min="1" max="999" step="1" value="12" />
+      </label>
+
+      <label>
+        Sun Azimuth <output id="sunAzimuthValue">40</output>°
+        <input id="sunAzimuth" type="range" min="0" max="360" step="1" value="40" />
+      </label>
+
+      <label>
+        Sun Elevation <output id="sunElevationValue">52</output>°
+        <input id="sunElevation" type="range" min="5" max="85" step="1" value="52" />
+      </label>
+
+      <label>
+        Wind Direction <output id="windDirectionValue">18</output>°
+        <input id="windDirection" type="range" min="0" max="360" step="1" value="18" />
+      </label>
+
+      <label>
+        Wind <output id="windValue">0.08</output>
+        <input id="wind" type="range" min="0" max="0.25" step="0.01" value="0.08" />
+      </label>
+
+      <fieldset>
+        <legend>Mix</legend>
+        <label><input id="grass" type="checkbox" checked /> Grass</label>
+        <label><input id="flowers" type="checkbox" checked /> Flowers</label>
+        <label><input id="bushes" type="checkbox" checked /> Bushes</label>
+        <label><input id="trees" type="checkbox" checked /> Deciduous Trees</label>
+        <label><input id="pines" type="checkbox" checked /> Fir Trees</label>
+      </fieldset>
+
+      <section class="mix-editor">
+        <h2>Mix Items</h2>
+        <div id="mixItems"></div>
+      </section>
+
+      <button id="regenerate">Regenerate Points</button>
+      <p class="status" id="status">Ready.</p>
+    </aside>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
