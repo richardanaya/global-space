@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VegetationLayer, createVegetationPoints } from 'metaverse-vegetation';
 
@@ -108,11 +108,11 @@ scene.fog = new THREE.Fog(0x9db5cf, 130, 320);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 600);
 camera.position.set(48, 42, 70);
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+await renderer.init();
 
 const orbit = new OrbitControls(camera, canvas);
 orbit.target.set(0, 2, 0);
@@ -291,13 +291,6 @@ function resize() {
   renderer.setSize(width, height, false);
 }
 
-function animate(time) {
-  orbit.update();
-  vegetation?.update(time / 1000);
-  renderer.render(scene, camera);
-  requestAnimationFrame(animate);
-}
-
 for (const input of Object.values(controlsUi)) {
   if (input !== controlsUi.regenerate) input.addEventListener('input', updateOutputs);
 }
@@ -327,4 +320,8 @@ for (const input of [controlsUi.grass, controlsUi.flowers, controlsUi.bushes, co
 window.addEventListener('resize', resize);
 rebuild();
 resize();
-animate(0);
+renderer.setAnimationLoop((time) => {
+  orbit.update();
+  vegetation?.update(time / 1000);
+  renderer.render(scene, camera);
+});

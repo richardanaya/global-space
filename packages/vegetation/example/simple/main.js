@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { VegetationLayer, createVegetationPoints } from 'metaverse-vegetation';
 
@@ -90,11 +90,11 @@ scene.fog = new THREE.Fog(0x9fb7d5, 300, 700);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 900);
 camera.position.set(60, 60, 90);
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGPURenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+await renderer.init();
 
 const controls = new OrbitControls(camera, canvas);
 controls.target.set(0, 12, 0);
@@ -217,13 +217,10 @@ function resize() {
   renderer.setSize(width, height, false);
 }
 
-function animate(time) {
+window.addEventListener('resize', resize);
+resize();
+renderer.setAnimationLoop((time) => {
   controls.update();
   vegetation.update(time / 1000);
   renderer.render(scene, camera);
-  requestAnimationFrame(animate);
-}
-
-window.addEventListener('resize', resize);
-resize();
-animate();
+});
