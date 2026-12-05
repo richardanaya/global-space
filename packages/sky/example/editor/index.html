@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Metaverse Sky Editor</title>
+    <link rel="stylesheet" href="./styles.css?v=1" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three/build/three.module.js",
+          "three/webgpu": "https://cdn.jsdelivr.net/npm/three/build/three.webgpu.js",
+          "three/tsl": "https://cdn.jsdelivr.net/npm/three/build/three.tsl.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three/examples/jsm/",
+          "metaverse-sky": "../../index.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main id="app">
+      <section class="panel" aria-label="Sky editor controls">
+        <div class="title-block">
+          <p class="eyebrow">metaverse-sky</p>
+          <h1>Sky Editor</h1>
+          <p>TSL atmosphere, sun lighting, and fast 2.5D sky-volume clouds.</p>
+          <div class="fps-meter" aria-live="polite">FPS <strong id="fps-value">--</strong></div>
+        </div>
+
+        <div class="control-group">
+          <label for="sun-azimuth">Sun Azimuth <span id="sun-azimuth-value">135°</span></label>
+          <input id="sun-azimuth" type="range" min="0" max="360" step="1" value="135" />
+
+          <label class="sub-label" for="sun-elevation">Sun Elevation <span id="sun-elevation-value">45°</span></label>
+          <input id="sun-elevation" type="range" min="-20" max="90" step="0.5" value="45" />
+
+          <label class="sub-label" for="sun-size">Sun Size <span id="sun-size-value">1.0x</span></label>
+          <input id="sun-size" type="range" min="0.25" max="3" step="0.05" value="1" />
+        </div>
+
+        <div class="control-group">
+          <label>Environment</label>
+          <label class="sub-label" for="ibl-min">IBL Min <span id="ibl-min-value">1.00</span></label>
+          <input id="ibl-min" type="range" min="0" max="2" step="0.01" value="1" />
+
+          <label class="sub-label" for="ibl-max">IBL Max <span id="ibl-max-value">2.00</span></label>
+          <input id="ibl-max" type="range" min="0" max="2" step="0.01" value="2" />
+
+          <label class="sub-label" for="exposure">Exposure <span id="exposure-value">0.60</span></label>
+          <input id="exposure" type="range" min="0" max="1" step="0.01" value="0.6" />
+        </div>
+
+        <div class="control-group">
+          <label>Atmosphere</label>
+          <label class="sub-label" for="turbidity">Turbidity <span id="turbidity-value">8.0</span></label>
+          <input id="turbidity" type="range" min="0" max="20" step="0.1" value="8" />
+
+          <label class="sub-label" for="rayleigh">Rayleigh <span id="rayleigh-value">2.20</span></label>
+          <input id="rayleigh" type="range" min="0" max="4" step="0.05" value="2.2" />
+
+          <label class="sub-label" for="mie">Haze (Mie) <span id="mie-value">0.005</span></label>
+          <input id="mie" type="range" min="0" max="0.1" step="0.001" value="0.005" />
+
+          <label class="sub-label" for="mie-g">Sun Glow (Mie-G) <span id="mie-g-value">0.80</span></label>
+          <input id="mie-g" type="range" min="0" max="1" step="0.01" value="0.8" />
+        </div>
+
+        <div class="control-group cloud-controls">
+          <label class="toggle-label" for="clouds-enabled">
+            <input id="clouds-enabled" type="checkbox" checked />
+            <span>Clouds</span>
+          </label>
+
+          <label class="sub-label" for="cloud-opacity">Opacity <span id="cloud-opacity-value">0.95</span></label>
+          <input id="cloud-opacity" type="range" min="0" max="1" step="0.01" value="0.95" />
+
+          <label class="sub-label" for="cloud-altitude">Altitude <span id="cloud-altitude-value">80m</span></label>
+          <input id="cloud-altitude" type="range" min="55" max="220" step="1" value="80" />
+
+          <label class="sub-label" for="cloud-draw-distance">Draw Distance <span id="cloud-draw-distance-value">420m</span></label>
+          <input id="cloud-draw-distance" type="range" min="120" max="900" step="10" value="420" />
+
+          <label class="sub-label" for="cloud-tile">Tiling <span id="cloud-tile-value">6x</span></label>
+          <input id="cloud-tile" type="range" min="3" max="10" step="0.5" value="6" />
+        </div>
+
+        <div class="control-group">
+          <label>Cloud Shading</label>
+          <label class="sub-label" for="darkness">Darkness <span id="darkness-value">Bright</span></label>
+          <input id="darkness" type="range" min="0" max="1" step="0.01" value="0" />
+        </div>
+
+        <div class="control-group">
+          <label>Cloud Shape</label>
+          <label class="sub-label" for="coverage">Coverage <span id="coverage-value">0.65</span></label>
+          <input id="coverage" type="range" min="0.2" max="1.2" step="0.01" value="0.65" />
+
+          <label class="sub-label" for="cloud-type">Cloud Type <span id="cloud-type-value">0.55</span></label>
+          <input id="cloud-type" type="range" min="0" max="1" step="0.01" value="0.55" />
+
+          <label class="sub-label" for="cloud-holes">Holes <span id="cloud-holes-value">0.50</span></label>
+          <input id="cloud-holes" type="range" min="0" max="1" step="0.01" value="0.5" />
+
+          <label class="sub-label" for="cloud-cirrus">Cirrus <span id="cloud-cirrus-value">0.35</span></label>
+          <input id="cloud-cirrus" type="range" min="0" max="1" step="0.01" value="0.35" />
+        </div>
+
+        <div class="control-group">
+          <label>Precipitation</label>
+          <div class="segmented" role="group" aria-label="Precipitation type">
+            <button class="active" type="button" data-precip="none">None</button>
+            <button type="button" data-precip="rain">Rain</button>
+            <button type="button" data-precip="snow">Snow</button>
+            <button type="button" data-precip="hail">Hail</button>
+          </div>
+
+          <label class="sub-label" for="precip-intensity">Intensity <span id="precip-intensity-value">0.70</span></label>
+          <input id="precip-intensity" type="range" min="0" max="3" step="0.01" value="0.7" />
+
+          <label class="sub-label" for="precip-speed">Fall Speed <span id="precip-speed-value">1.0x</span></label>
+          <input id="precip-speed" type="range" min="0.1" max="3" step="0.05" value="1" />
+
+          <label class="sub-label" for="precip-size">Size <span id="precip-size-value">1.0x</span></label>
+          <input id="precip-size" type="range" min="0.2" max="3" step="0.05" value="1" />
+
+          <label class="sub-label" for="precip-wind">Wind Drift <span id="precip-wind-value">1.0x</span></label>
+          <input id="precip-wind" type="range" min="0" max="2" step="0.05" value="1" />
+        </div>
+
+        <div class="control-group">
+          <label>Wind (clouds &amp; precipitation)</label>
+          <label class="sub-label" for="wind-direction">Direction <span id="wind-direction-value">255°</span></label>
+          <input id="wind-direction" type="range" min="0" max="360" step="1" value="255" />
+
+          <label class="sub-label" for="wind-speed">Speed <span id="wind-speed-value">0.045</span></label>
+          <input id="wind-speed" type="range" min="0" max="0.15" step="0.001" value="0.045" />
+        </div>
+
+        <div class="control-group">
+          <label>Cloud Color</label>
+          <label class="toggle-label" for="auto-tint">
+            <input id="auto-tint" type="checkbox" checked />
+            <span>Tint from Sun</span>
+          </label>
+          <label class="sub-label" for="cloud-color">Base Color</label>
+          <input id="cloud-color" type="color" value="#f2f6fc" />
+        </div>
+
+        <div class="control-group two-up">
+          <button id="reset-defaults" type="button">Reset Defaults</button>
+        </div>
+
+        <p class="help">
+          Right-drag orbits, wheel zooms, middle-drag pans. Sun and wind
+          sliders feed <code>setSunDirection</code> and
+          <code>setWindDirection</code> — the same interface as
+          <code>metaverse-terrain</code>.
+        </p>
+      </section>
+
+      <canvas id="scene" aria-label="ThreeJS sky scene"></canvas>
+    </main>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
