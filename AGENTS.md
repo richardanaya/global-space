@@ -16,7 +16,6 @@ metaverse-world/
 ├── skyEditor.js           # Atmosphere, clouds, wind, precipitation UI
 ├── multiplayer.js         # Serverless copy-paste SDP WebRTC star relay
 ├── worldIO.js             # JSON world entity import/export
-├── metaverseGrass.js      # Local WebGPU/TSL ProceduralGrass stand-in
 ├── scriptWorker.js        # Web Worker sandbox for object onClick scripts
 ├── agentName.js           # Entity/agent naming helpers
 ├── panelFade.js           # Editor panel show/hide transitions
@@ -25,7 +24,7 @@ metaverse-world/
     ├── sky/               # metaverse-sky
     ├── celestial/         # metaverse-celestial
     ├── avatar/            # metaverse-avatar
-    └── vegetation/        # metaverse-vegetation (WebGL, not yet ported)
+    └── vegetation/        # metaverse-vegetation (WebGPU / TSL)
 ```
 
 There is **no `package.json` and no build step** at the repo root.
@@ -38,12 +37,12 @@ There is **no `package.json` and no build step** at the repo root.
 | `packages/sky` | `metaverse-sky` | `0.2.1` | `./index.js` (`"."`) | `^0.185.0` | WebGPU / TSL | Analytic sky dome, sun helpers, IBL sync, 2.5D volume clouds, rain/snow/hail |
 | `packages/celestial` | `metaverse-celestial` | `0.2.0` | `./index.js` (`"."`) | `>=0.160.0` | WebGPU / TSL | Procedural TSL sky-dome moon, planets, and twinkling stars (`NodeMaterial` + `PointsNodeMaterial`) |
 | `packages/avatar` | `metaverse-avatar` | `0.2.0` | `./index.js` (`"."`, `"./Avatar"`) | `>=0.184.0` | WebGPU (`three/webgpu`) | Self-contained Ruth2 `Avatar`: shape sliders, BVH/glTF anims, PBR stacks, soft-body physics, lip-sync, blink, attachments |
-| `packages/vegetation` | `metaverse-vegetation` | `0.1.0` | `./index.js` (`"."`) | `>=0.160.0` | **WebGL** (`onBeforeCompile`) | Point-based instanced sprite vegetation (15 kinds: grasses, flowers, shrubs, trees, pines, bamboo). Unported; not loaded by `index.html` yet |
+| `packages/vegetation` | `metaverse-vegetation` | `0.2.0` | `./index.js` (`"."`) | `^0.185.0` | WebGPU / TSL | Point-based instanced sprite vegetation (15 kinds: grasses, flowers, ferns, shrubs, bushes, trees, pines, bamboo) |
 
 Notes on packages:
 - Each package retains its original `package.json` name, version, `exports`, `files`, and licenses intact so it can still be published to npm independently in the future.
 - **License split:** authored JS/TS and textures are MIT; `packages/avatar/models/*.glb` (Ruth2 meshes) are **AGPL-3.0** (`packages/avatar/ASSET_LICENSES.md`, `packages/avatar/licenses/AGPL-3.0.txt`); `packages/avatar/anims/UAL1_Standard.glb` and `UAL2_Standard.glb` are CC0-1.0. Keep those license files intact.
-- Sub-packages' own `example/` and `examples/` directories are preserved untouched for reference. They are not required for the world to run; their standalone HTML import maps still point `three` at jsDelivr CDN (unpinned or `three@0.184.0`).
+- Sub-packages' own `example/` and `examples/` directories are preserved for reference. They are not required for the world to run; `packages/vegetation/example/{simple,editor}` have been updated to `WebGPURenderer` at `three@0.185.0`, while other sub-packages' standalone HTML import maps still point `three` at jsDelivr CDN (unpinned or `three@0.184.0`).
 
 ## Module Resolution, Asset URLs & Three.js Pin
 
@@ -66,6 +65,7 @@ Why `"three"` itself maps to `three.webgpu.js`: modules importing `'three'` and 
 
 **Local asset paths used by the world:**
 - `index.html`: `AVATAR_MODELS = './packages/avatar/models/'`, `TEXTURE_BASE = './packages/terrain/texture'`, `SKY_TEXTURE_BASE = './packages/sky/textures'`
+- `packages/vegetation/index.js`: `DEFAULT_TEXTURE_URLS` resolves `./textures/*.png` via `new URL(..., import.meta.url).href` and lazily loads only textures referenced by active vegetation buckets
 - `playerController.js`, `multiplayer.js`, `worldIO.js`: `LOCO_GLB = new URL('./packages/avatar/anims/UAL1_Standard.glb', import.meta.url).href`
 
 ## Running Locally
@@ -119,22 +119,10 @@ How to inspect package history:
 
 The original five standalone GitHub repositories (`richardanaya/metaverse-terrain`, `metaverse-sky`, `metaverse-celestial`, `metaverse-avatar`, `metaverse-vegetation`) and their sibling checkouts in `/workspace/metaverse/` still exist as upstream/source copies, but active development now happens inside `metaverse-world/packages/*`. Because full subtree history was preserved without squashing, `git subtree split` remains available if changes ever need to be exported back to a standalone repo.
 
-## Vegetation Status & WebGPU/TSL Port Plan
+## Vegetation (WebGPU/TSL) & World Integration
 
-`metaverse-world` currently renders grass using its local WebGPU/TSL stand-in `./metaverseGrass.js` (`ProceduralGrass`), scattering instanced cross-blade tufts across `metaverse-terrain`'s `textureHeights.grassStart..grassEnd` band.
-
-`packages/vegetation/index.js` (`metaverse-vegetation` `0.1.0`) is brought into the repo unmodified and is **still WebGL-only**:
-- It imports `THREE` from `'three'` and `mergeGeometries` from `'three/addons/utils/BufferGeometryUtils.js'`.
-- `VegetationLayer._build()` groups input `VegetationPoint[]` records by `(kind, role, texture, dimensions)` across 15 `VEGETATION_KINDS`, builds merged crossed `PlaneGeometry` sprite cards (`crossedPlaneGeometry`), and creates one `THREE.InstancedMesh` per bucket with per-instance matrices (`setMatrixAt`) and jittered per-instance colors (`setColorAt`).
-- `makeMaterial()` creates a `THREE.MeshStandardMaterial` (`alphaTest: 0.42`, `DoubleSide`) and patches it via **`onBeforeCompile` GLSL**:
-  - Vertex (`#include <begin_vertex>`): uniforms `uTime`, `uWindDirection`, `uWindSpeed` drive `sway = sin(uTime * 1.7 + instanceMatrix[3].x * 0.31 + instanceMatrix[3].z * 0.23)` and displace `transformed.xz += normalize(uWindDirection) * sway * uWindSpeed * position.y` (with `0.25×` damping on `'branch'` roles).
-  - Fragment (`#include <color_fragment>`): uniform `uSunDirection` tints `diffuseColor.rgb *= mix(0.72, 1.12, clamp(dot(normalize(vNormal), normalize(uSunDirection)) * 0.5 + 0.5, 0.0, 1.0))`.
-  - Runtime setters (`update`, `setSunDirection`, `setWindDirection`, `setWindSpeed`) mutate `material.userData.shader.uniforms.*`, which `WebGPURenderer` does not execute.
-
-### What a WebGPU/TSL Port Will Take
-1. **Imports & material:** Switch `packages/vegetation/index.js` to import from `'three/webgpu'` and `'three/tsl'`, replacing `MeshStandardMaterial` + `onBeforeCompile` with `THREE.MeshStandardNodeMaterial`.
-2. **TSL uniforms:** Create TSL `uniform()` nodes (`uTime`, `uWindDirection`, `uWindSpeed`, `uSunDirection`) stored directly on the material/layer so `update()` and setters update `.value` without waiting for `onBeforeCompile`.
-3. **Wind sway in `positionNode`:** Compute the sinusoidal sway in TSL using world/instance translation (from `instanceMatrix` / `modelWorldMatrix` or an instanced attribute) scaled by `positionLocal.y` and per-role wind factor (`0.25` for branches), adding to `positionLocal.xz`.
-4. **Sun wrap lighting & instanced colors in `colorNode`:** Sample the sprite `texture(map)`, preserve `alphaTest` cutout and `instanceColor` tinting, and apply the half-Lambert `mix(0.72, 1.12, saturate(dot(normalWorld, normalize(uSunDirection)).mul(0.5).add(0.5)))` modulation via TSL nodes.
-5. **Asset URLs:** Resolve `DEFAULT_TEXTURE_URLS` via `new URL('./textures/...', import.meta.url).href` (or pass a `textureUrls` map from `index.html` pointing to `./packages/vegetation/textures/...`) so sprite PNGs load cleanly from the world root.
-6. **World integration:** Replace `./metaverseGrass.js` (`ProceduralGrass`) in `index.html` with `VegetationLayer` + `createVegetationPointsFromHeightMap` driven by `TerrainRegion`'s heightmap, `textureHeights`, sun direction, and `metaverse-sky` wind settings.
+`packages/vegetation` (`metaverse-vegetation` `0.2.0`) is ported to Three.js `0.185.0` WebGPU/TSL and used directly by `index.html` (the former local stand-in `metaverseGrass.js` has been removed):
+- **Renderer & materials:** Uses `THREE.MeshStandardNodeMaterial` (`three/webgpu` + `three/tsl`) with `alphaTest: 0.42`, `DoubleSide`, and lazy on-demand texture loading resolved via `import.meta.url`. Runs identically under `WebGPURenderer`'s WebGPU and WebGL2 fallback backends.
+- **Instancing & wind sway (`positionNode`):** Each `(kind, role, texture, dimensions)` bucket builds one `THREE.InstancedMesh` with `instanceMatrix`, jittered `instanceColor`, and an `InstancedBufferAttribute` (`aInstanceOrigin`, vec3) read via `instancedBufferAttribute(...)`. Because `InstancedMesh` transforms `positionLocal` before `material.positionNode` runs in Three.js 0.185, `positionNode` computes height above each plant's root (`max(positionLocal.y - aOrigin.y, 0)`) and spatial sway phase from `aOrigin.xz`, displacing `positionLocal.xz` along layer-level TSL uniforms (`uTime`, `uWindDirection`, `uWindSpeed`, with `0.25×` damping on `'branch'` roles).
+- **Sun lighting & alpha cutout (`colorNode`):** Samples `texture(map, uv())` and applies half-Lambert wrap tinting (`mix(0.72, 1.12, saturate(dot(normalize(normalWorld), normalize(uSunDirection)) * 0.5 + 0.5))`); `MeshStandardNodeMaterial` automatically multiplies `mesh.instanceColor` and discards fragments with `alpha <= alphaTest`.
+- **World scatter & terrain-edit regeneration:** `index.html` scatters a meadow mix (`grass`, `meadowGrass`, `fern`, `flower`, `whiteFlower`, `purpleFlower`, `bush`, `shrub`, seed `42`, 32,000 candidates) via `createVegetationPointsFromHeightMap`, filtered strictly to `terrain.textureHeights.grassStart..grassEnd`, above `terrain.waterLevel + 0.08`, and `slopeNormalY >= 0.80`. Both `terrain.emitHeightmapChange` and `terrain.setTextureHeights` are wrapped with an 80ms debounced `scheduleVegetationRebuild()` hook so sculpting, water/layer slider drags in `TerrainEditor`, and `WorldIO` imports automatically regenerate vegetation. Sun direction and wind are synced via `syncEnvironmentLighting()` and `syncWorldWind()`, and `vegetation.update(clock.elapsedTime)` runs each frame.
