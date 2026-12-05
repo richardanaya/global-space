@@ -942,8 +942,8 @@
     }
   </style>
 
-  <!-- CDN imports pinned to the current local metaverse-* package versions;
-       three is routed through its WebGPU build like the sibling examples. -->
+  <!-- In-repo metaverse-* packages resolved locally; Three.js (WebGPU build)
+       and Rapier remain pinned on jsDelivr CDN. -->
   <script type="importmap">
   {
     "imports": {
@@ -951,10 +951,11 @@
       "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.webgpu.js",
       "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.tsl.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.0/examples/jsm/",
-      "metaverse-avatar": "https://cdn.jsdelivr.net/npm/metaverse-avatar@0.2.0/index.js",
-      "metaverse-terrain": "https://cdn.jsdelivr.net/npm/metaverse-terrain@0.4.1/index.js",
-      "metaverse-sky": "https://cdn.jsdelivr.net/npm/metaverse-sky@0.2.1/index.js",
-      "metaverse-celestial": "https://cdn.jsdelivr.net/npm/metaverse-celestial@0.2.0/index.js",
+      "metaverse-avatar": "./packages/avatar/index.js",
+      "metaverse-terrain": "./packages/terrain/index.js",
+      "metaverse-sky": "./packages/sky/index.js",
+      "metaverse-celestial": "./packages/celestial/index.js",
+      "metaverse-vegetation": "./packages/vegetation/index.js",
       "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.19.3/rapier.mjs"
     }
   }
@@ -1174,11 +1175,11 @@
     import { ProceduralGrass } from './metaverseGrass.js';
     import { resolveAgentName } from './agentName.js';
 
-    // CDN-hosted assets that the libraries themselves load (mesh parts, skin
-    // textures, terrain layer PNGs).
-    const AVATAR_MODELS = 'https://cdn.jsdelivr.net/npm/metaverse-avatar@0.2.0/models/';
-    const TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/metaverse-terrain@0.4.1/texture';
-    const SKY_TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/metaverse-sky@0.2.1/textures';
+    // Local assets from in-repo packages (mesh parts, skin textures, terrain
+    // layer PNGs, sky precipitation sprites).
+    const AVATAR_MODELS = './packages/avatar/models/';
+    const TEXTURE_BASE = './packages/terrain/texture';
+    const SKY_TEXTURE_BASE = './packages/sky/textures';
     function installMobileControls(player) {
       const root = document.getElementById('mobile-controls');
       const pad = document.getElementById('mobile-joystick');
