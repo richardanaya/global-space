@@ -108,6 +108,8 @@ export interface TerrainRegionOptions {
   sunDirection?: [number, number, number];
   textureLoader?: THREE.TextureLoader;
   addBoundaryFrame?: boolean;
+  /** Add a seamless outer ocean skirt extending to the horizon. Default true. */
+  addOceanSkirt?: boolean;
   addBrushCursor?: boolean;
   textureHeights?: Partial<TextureHeights>;
   textureBlendWidth?: number;
@@ -188,6 +190,7 @@ export class TerrainRegion {
   terrainMesh: THREE.Mesh;
   collisionMesh: THREE.Mesh;
   waterMesh: THREE.Mesh;
+  oceanSkirtMesh?: THREE.Mesh;
   boundaryFrame?: THREE.Line;
   environment: THREE.Texture | null;
   refractionEnabled: boolean;
@@ -266,6 +269,8 @@ export class TerrainRegion {
   raycast(raycaster: THREE.Raycaster): THREE.Intersection | null;
   updateBrushCursor(cursor: THREE.Mesh, point: THREE.Vector3, options?: BrushCursorOptions): THREE.Mesh;
   update(elapsedTime: number): this;
+  /** Sample the exact animated 3D ocean surface elevation at world (x, z) for buoyancy/physics. */
+  getWaterSurfaceHeight(worldX: number, worldZ: number): number;
 
   getHeightmapStats(): HeightmapStats;
   getHeightmapImageData(): ImageData;

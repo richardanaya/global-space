@@ -1550,6 +1550,9 @@
       terrainMetalIntensity: 1.0,
       terrainRoughnessIntensity: 1.75,
       terrainAOIntensity: 1.0,
+      waterDarkness: 0.42,
+      addBoundaryFrame: false,
+      addOceanSkirt: true,
       addBrushCursor: true, // brush ring preview while sculpting in the terrain editor
       // Layer bands: water 28m, grass 29m, rock 33.5m, snow 36m.
     });
@@ -1896,7 +1899,8 @@
       const rad = THREE.MathUtils.degToRad(directionDeg);
       worldWind.direction.set(Math.cos(rad), Math.sin(rad)).normalize();
       terrain.setWindDirection(worldWind.direction);
-      terrain.setWindSpeed(worldWind.speed);
+      // SkyEditor cloud wind speed is 0..0.15 (default 0.08); map to 0..9.4 m/s ocean wind.
+      terrain.setWindSpeed(worldWind.speed * 62.5);
       vegetation.setWindDirection(worldWind.direction);
       vegetation.setWindSpeed(worldWind.speed);
       clouds.setWindDirection(worldWind.direction);

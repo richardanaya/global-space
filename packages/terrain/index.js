@@ -15,11 +15,13 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  Fn, uniform, texture, attribute,
+  Fn, uniform, texture, attribute, varying,
   vec2, vec3, vec4, float,
-  max, min, mix, clamp as nodeClamp, smoothstep as nodeSmoothstep, dot, cross, normalize, length, pow, exp, sin, cos, sqrt, abs, reflect,
-  positionLocal, positionWorld, normalWorld, cameraPosition, uv,
+  max, min, mix, clamp as nodeClamp, smoothstep as nodeSmoothstep, saturate,
+  dot, cross, normalize, length, pow, exp, sin, cos, sqrt, abs, reflect, floor, fract,
+  positionLocal, positionWorld, normalWorld, cameraPosition, uv, frontFacing,
 } from 'three/tsl';
+import { OceanSpectrum } from './oceanSpectrum.js';
 
 // --- constants ---
 
@@ -430,6 +432,136 @@ function createWaterGeometry(heightMap, options) {
   return geometry;
 }
 
+function samplePerimeterHeight(heightMap, samples, side, t) {
+  const maxIdx = samples - 1;
+  const f = clamp(t, 0, 1) * maxIdx;
+  const i0 = Math.floor(f);
+  const i1 = Math.min(maxIdx, i0 + 1);
+  const frac = f - i0;
+  let h0 = 0;
+  let h1 = 0;
+  if (side === 0) {
+    // North edge: z = 0, x: 0 -> maxIdx
+    h0 = heightMap[indexFor(i0, 0, samples)];
+    h1 = heightMap[indexFor(i1, 0, samples)];
+  } else if (side === 1) {
+    // East edge: x = maxIdx, z: 0 -> maxIdx
+    h0 = heightMap[indexFor(maxIdx, i0, samples)];
+    h1 = heightMap[indexFor(maxIdx, i1, samples)];
+  } else if (side === 2) {
+    // South edge: z = maxIdx, x: maxIdx -> 0
+    h0 = heightMap[indexFor(maxIdx - i0, maxIdx, samples)];
+    h1 = heightMap[indexFor(maxIdx - i1, maxIdx, samples)];
+  } else {
+    // West edge: x = 0, z: maxIdx -> 0
+    h0 = heightMap[indexFor(0, maxIdx - i0, samples)];
+    h1 = heightMap[indexFor(0, maxIdx - i1, samples)];
+  }
+  return lerp(h0, h1, frac);
+}
+
+function createOceanSkirtGeometry(heightMap, options) {
+  const { regionSize, samples, waterLevel } = options;
+  const halfRegion = regionSize / 2;
+  const outerHalf = Math.max(halfRegion + 640, 760);
+  const radialRings = 14;
+  const sideSegments = Math.min(samples - 1, 96);
+  const ringVerts = sideSegments * 4;
+  const vertexCount = (radialRings + 1) * ringVerts;
+  const positions = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
+  const waterDepth = new Float32Array(vertexCount);
+  const indices = new Uint32Array(radialRings * ringVerts * 6);
+
+  for (let r = 0; r <= radialRings; r += 1) {
+    const fracR = r / radialRings;
+    const extent = halfRegion + (outerHalf - halfRegion) * Math.pow(fracR, 2.35);
+    const depthBlend = smoothstep(0, 0.30, fracR);
+
+    for (let side = 0; side < 4; side += 1) {
+      for (let s = 0; s < sideSegments; s += 1) {
+        const t = s / sideSegments;
+        let x = 0;
+        let z = 0;
+        if (side === 0) {
+          x = lerp(-extent, extent, t);
+          z = -extent;
+        } else if (side === 1) {
+          x = extent;
+          z = lerp(-extent, extent, t);
+        } else if (side === 2) {
+          x = lerp(extent, -extent, t);
+          z = extent;
+        } else {
+          x = -extent;
+          z = lerp(extent, -extent, t);
+        }
+
+        const vIdx = r * ringVerts + side * sideSegments + s;
+        positions[vIdx * 3] = x;
+        positions[vIdx * 3 + 1] = 0;
+        positions[vIdx * 3 + 2] = z;
+        uvs[vIdx * 2] = (x + halfRegion) / DEFAULT_REGION_SIZE;
+        uvs[vIdx * 2 + 1] = (z + halfRegion) / DEFAULT_REGION_SIZE;
+
+        const edgeDepth = waterLevel - samplePerimeterHeight(heightMap, samples, side, t);
+        waterDepth[vIdx] = lerp(edgeDepth, 24.0, depthBlend);
+      }
+    }
+  }
+
+  let ptr = 0;
+  for (let r = 0; r < radialRings; r += 1) {
+    const rowA = r * ringVerts;
+    const rowB = (r + 1) * ringVerts;
+    for (let i = 0; i < ringVerts; i += 1) {
+      const next = (i + 1) % ringVerts;
+      const a = rowA + i;
+      const b = rowA + next;
+      const c = rowB + i;
+      const d = rowB + next;
+      // Upward (+Y) winding: (b - a) along clockwise perimeter, (c - a) outward => (b - a) x (c - a) = +Y.
+      indices[ptr++] = a;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = b;
+      indices[ptr++] = d;
+      indices[ptr++] = c;
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('waterDepth', new THREE.BufferAttribute(waterDepth, 1));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeBoundingSphere();
+  geometry.userData = { radialRings, sideSegments, ringVerts };
+  return geometry;
+}
+
+function updateOceanSkirtDepthData(heightMap, skirtMesh, options) {
+  const depthAttribute = skirtMesh?.geometry?.attributes?.waterDepth;
+  const meta = skirtMesh?.geometry?.userData;
+  if (!depthAttribute || !meta) return;
+  const { samples, waterLevel } = options;
+  const { radialRings, sideSegments, ringVerts } = meta;
+
+  for (let r = 0; r <= radialRings; r += 1) {
+    const fracR = r / radialRings;
+    const depthBlend = smoothstep(0, 0.30, fracR);
+    for (let side = 0; side < 4; side += 1) {
+      for (let s = 0; s < sideSegments; s += 1) {
+        const t = s / sideSegments;
+        const vIdx = r * ringVerts + side * sideSegments + s;
+        const edgeDepth = waterLevel - samplePerimeterHeight(heightMap, samples, side, t);
+        depthAttribute.array[vIdx] = lerp(edgeDepth, 24.0, depthBlend);
+      }
+    }
+  }
+  depthAttribute.needsUpdate = true;
+}
+
 // --- heightmap ---
 
 function generateHeightMap(heightMap, options) {
@@ -474,6 +606,9 @@ function updateWaterDepthData(heightMap, waterMesh, options) {
   }
 
   depthAttribute.needsUpdate = true;
+  if (waterMesh?.userData?.oceanSkirtMesh) {
+    updateOceanSkirtDepthData(heightMap, waterMesh.userData.oceanSkirtMesh, options);
+  }
 }
 
 function markAttributeRange(attribute, offset, count) {
@@ -879,7 +1014,7 @@ function createTerrainMaterial(textureLoader, options) {
   return material;
 }
 
-// --- WaterMaterial (MeshBasicNodeMaterial + TSL) ---
+// --- WaterMaterial (AAA Dual-Cascade JONSWAP FFT + Bruneton/GGX TSL Ocean) ---
 
 function rotate2(v, angle) {
   const s = sin(angle);
@@ -887,50 +1022,43 @@ function rotate2(v, angle) {
   return vec2(c.mul(v.x).sub(s.mul(v.y)), s.mul(v.x).add(c.mul(v.y)));
 }
 
-// `windDir` is the normalized wind direction (world XZ); `windScale` scales the
-// scroll speed with wind strength. The texture scroll is aligned to the wind so
-// the surface visibly drifts downwind. Each octave rotates the wind flow by the
-// same angle as its UV so all layers travel the same world direction.
-function sampleWaterPatternNode(worldXZ, time, uWaterMap, windDir, windScale) {
-  const baseUv = worldXZ.mul(0.012);
-  const flow = windDir.mul(time).mul(windScale);
-  const warpA = luminanceNode(texture(uWaterMap, baseUv.mul(0.42).add(flow.mul(0.006))).rgb).sub(0.5);
-  const warpB = luminanceNode(texture(uWaterMap, rotate2(baseUv.mul(0.31), 1.7).add(rotate2(flow, 1.7).mul(0.005))).rgb).sub(0.5);
-  const warp = vec2(warpA, warpB).mul(0.18);
-  const a = texture(uWaterMap, rotate2(baseUv.mul(2.15).add(warp), 0.36).add(rotate2(flow, 0.36).mul(0.012))).rgb;
-  const b = texture(uWaterMap, rotate2(baseUv.mul(3.70).sub(warp.mul(0.65)), -0.92).add(rotate2(flow, -0.92).mul(0.010))).rgb;
-  const c = texture(uWaterMap, rotate2(baseUv.mul(6.40).add(warp.mul(0.35)), 2.21).add(rotate2(flow, 2.21).mul(0.007))).rgb;
-  return a.mul(0.48).add(b.mul(0.34)).add(c.mul(0.18));
+// Fast 2D value noise for subtle reflected sky clouds.
+function waterHash2(p) {
+  const q = fract(p.mul(vec2(123.34, 456.21)));
+  const d = dot(q, q.add(45.32));
+  return fract(q.x.add(d).mul(q.y.add(d)));
 }
 
-// Ripples propagate along the wind direction (with small per-octave fan-out) and
-// advance in time at a rate that scales with wind speed.
-function waterRippleSignalNode(worldXZ, time, windDir, windScale) {
-  const t = time.mul(windScale);
-  const d1 = windDir, d2 = rotate2(windDir, 0.42), d3 = rotate2(windDir, -0.55), d4 = rotate2(windDir, 0.16);
-  const w1 = sin(dot(worldXZ, d1).mul(0.58).add(t.mul(1.70)));
-  const w2 = sin(dot(worldXZ, d2).mul(0.73).add(t.mul(1.13)));
-  const w3 = sin(dot(worldXZ.add(vec2(w1, w2).mul(0.7)), d3).mul(1.05).add(t.mul(2.05)));
-  const w4 = sin(dot(worldXZ, d4).mul(0.31).add(t.mul(0.82)));
-  return w1.mul(0.34).add(w2.mul(0.27)).add(w3.mul(0.25)).add(w4.mul(0.14));
+function waterNoise2(p) {
+  const i = floor(p);
+  const f = fract(p);
+  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+  const a = waterHash2(i);
+  const b = waterHash2(i.add(vec2(1.0, 0.0)));
+  const c = waterHash2(i.add(vec2(0.0, 1.0)));
+  const d = waterHash2(i.add(vec2(1.0, 1.0)));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+// Linear-space calibrated shallow/deep water body scattering colors driven by
+// `uWaterDarkness` (0 = pristine tropical turquoise, 0.5 = ocean, 1 = swamp).
 function waterEffectiveShallowNode(u) {
-  const pristine = vec3(0.35, 0.82, 0.78);
-  const swamp = vec3(0.32, 0.36, 0.22);
+  const pristine = vec3(0.055, 0.52, 0.48);
+  const swamp = vec3(0.045, 0.072, 0.022);
   const clearMix = mix(u.uShallowColor, pristine, float(1.0).sub(u.uWaterDarkness.mul(2.0)));
   const murkyMix = mix(u.uShallowColor, swamp, u.uWaterDarkness.sub(0.5).mul(2.0));
   return u.uWaterDarkness.lessThan(0.5).select(clearMix, murkyMix);
 }
 
 function waterEffectiveDeepNode(u) {
-  const pristine = vec3(0.10, 0.42, 0.52);
-  const swamp = vec3(0.14, 0.16, 0.08);
+  const pristine = vec3(0.004, 0.088, 0.185);
+  const swamp = vec3(0.011, 0.019, 0.006);
   const clearMix = mix(u.uDeepColor, pristine, float(1.0).sub(u.uWaterDarkness.mul(2.0)));
   const murkyMix = mix(u.uDeepColor, swamp, u.uWaterDarkness.sub(0.5).mul(2.0));
   return u.uWaterDarkness.lessThan(0.5).select(clearMix, murkyMix);
 }
 
+// Sample height-blended seabed albedo layers at refracted world XZ.
 function sampleSeabedNode(worldXZ, terrainHeight, u) {
   const sUV = worldXZ.mul(u.uSeabedUVScale);
   const sw = float(1.0).sub(nodeSmoothstep(u.uSandMax.sub(4.0), u.uSandMax, terrainHeight));
@@ -946,17 +1074,30 @@ function sampleSeabedNode(worldXZ, terrainHeight, u) {
     .add(texture(u.uSnowMap, sUV).rgb.mul(weights.w));
 }
 
+// Energy-conserving Smith-GGX microfacet specular (D * G / (4 * NdotV * NdotL))
+// paired with Bruneton/Toksvig distance-filtered roughness variance.
+function ggxSmithSpecularNode(NdotH, NdotV, NdotL, roughness) {
+  const a = roughness.mul(roughness);
+  const a2 = a.mul(a);
+  const denomD = NdotH.mul(NdotH).mul(a2.sub(1.0)).add(1.0);
+  const D = a2.div(denomD.mul(denomD).mul(3.14159265).max(0.0001));
+  const k = a.mul(0.5);
+  const gv = NdotV.div(NdotV.mul(float(1.0).sub(k)).add(k).max(0.001));
+  const gl = NdotL.div(NdotL.mul(float(1.0).sub(k)).add(k).max(0.001));
+  return D.mul(gv).mul(gl).mul(0.25);
+}
+
 function createWaterMaterial(textureLoader, options) {
   const {
     textures,
     sunDirection,
     fogColor = 0x9fb7d5,
-    shallowColor = 0x8fcfd2,
-    deepColor = 0x0b2d3d,
-    foamColor = 0xe8fbff,
+    shallowColor = 0x189db2,
+    deepColor = 0x03182c,
+    foamColor = 0xf2f9ff,
     shallowAlpha = 0.5,
     deepAlpha = 0.94,
-    maxAlpha = 0.97,
+    maxAlpha = 0.985,
     pbrTextures,
     waterLevel = DEFAULT_WATER_LEVEL,
     terrainTextures = null,
@@ -967,6 +1108,7 @@ function createWaterMaterial(textureLoader, options) {
     waterDarkness = 0.5,
     environment = null,
     refractionEnabled = true,
+    oceanSpectrum,
   } = options;
 
   const waterPBR = pbrTextures?.water;
@@ -990,6 +1132,10 @@ function createWaterMaterial(textureLoader, options) {
   material.depthWrite = false;
   material.side = THREE.DoubleSide;
   material.toneMapped = true;
+  material.fog = true;
+
+  const c0 = oceanSpectrum.cascade0;
+  const c1 = oceanSpectrum.cascade1;
 
   const u = {
     uWaterMap: assignUniform(material, 'uWaterMap', texture(loadTerrainTexture(textureLoader, textures.water))),
@@ -1006,7 +1152,7 @@ function createWaterMaterial(textureLoader, options) {
     uWaterNormal: assignUniform(material, 'uWaterNormal', texture(waterPBR?.normal ? loadTerrainTexture(textureLoader, waterPBR.normal, false) : defaultNormal)),
     uWaterMRAO: assignUniform(material, 'uWaterMRAO', texture(waterPBR?.mrao ? loadTerrainTexture(textureLoader, waterPBR.mrao, false) : defaultMRAO)),
     uPBREnabled: assignUniform(material, 'uPBREnabled', uniform(waterPBR ? 1.0 : 0.0)),
-    uWaterIOR: assignUniform(material, 'uWaterIOR', uniform(1.33)),
+    uWaterIOR: assignUniform(material, 'uWaterIOR', uniform(1.333)),
     uWaterDarkness: assignUniform(material, 'uWaterDarkness', uniform(waterDarkness)),
     uEnvironment: assignUniform(material, 'uEnvironment', uniform(environment)),
     uEnvEnabled: assignUniform(material, 'uEnvEnabled', uniform(environment ? 1.0 : 0.0)),
@@ -1023,78 +1169,279 @@ function createWaterMaterial(textureLoader, options) {
     uRefractionEnabled: assignUniform(material, 'uRefractionEnabled', uniform(refractionEnabled ? 1.0 : 0.0)),
     uWindDirection: assignUniform(material, 'uWindDirection', uniform(new THREE.Vector2(windDirection[0], windDirection[1]).normalize())),
     uWindSpeed: assignUniform(material, 'uWindSpeed', uniform(windSpeed)),
+    // Dual-cascade JONSWAP FFT ocean textures + baked 256x256 micro-detail atlas.
+    uOceanDisp0: assignUniform(material, 'uOceanDisp0', texture(c0.dispTexture)),
+    uOceanDisp1: assignUniform(material, 'uOceanDisp1', texture(c1.dispTexture)),
+    uOceanSlope0: assignUniform(material, 'uOceanSlope0', texture(c0.slopeTexture)),
+    uOceanSlope1: assignUniform(material, 'uOceanSlope1', texture(c1.slopeTexture)),
+    uOceanDetail: assignUniform(material, 'uOceanDetail', texture(oceanSpectrum.detailTexture)),
   };
 
+  const invL0 = float(1.0 / c0.patchLength);
+  const invL1 = float(1.0 / c1.patchLength);
+  const maxDisp0 = float(c0.maxDisp);
+  const maxDisp1 = float(c1.maxDisp);
+  const maxSlope0 = float(c0.maxSlope);
+  const maxSlope1 = float(c1.maxSlope);
+
+  // --- Vertex Stage: Dual-Cascade JONSWAP FFT 3D Choppy Wave Displacement ---
+  // Samples Cascade 0 (96m rolling swells) + Cascade 1 (19.3m wind chop) with
+  // shoreline shoaling/damping and smooth far-horizon coarse-skirt attenuation.
   const depth = attribute('waterDepth', 'float');
   const localXZ = positionLocal.xz;
-  const windScale = u.uWindSpeed.div(5.0);
-  const t = u.uTime.mul(windScale);
-  const waveMask = nodeSmoothstep(0.12, 3.0, depth);
-  const windDir = normalize(u.uWindDirection);
-  const d1 = rotate2(windDir, 0.0), d2 = rotate2(windDir, 0.31), d3 = rotate2(windDir, -0.44), d4 = rotate2(windDir, 0.73), d5 = rotate2(windDir, -0.26);
-  const a1 = windScale.mul(0.16), a2 = windScale.mul(0.10), a3 = windScale.mul(0.07), a4 = windScale.mul(0.04), a5 = windScale.mul(0.025);
-  const p1 = dot(d1, localXZ).mul(0.45).add(sqrt(9.8 * 0.45).mul(t).mul(0.5));
-  const p2 = dot(d2, localXZ).mul(0.72).add(sqrt(9.8 * 0.72).mul(t).mul(0.5));
-  const p3 = dot(d3, localXZ).mul(1.05).add(sqrt(9.8 * 1.05).mul(t).mul(0.5));
-  const p4 = dot(d4, localXZ).mul(1.48).add(sqrt(9.8 * 1.48).mul(t).mul(0.5));
-  const p5 = dot(d5, localXZ).mul(2.10).add(sqrt(9.8 * 2.10).mul(t).mul(0.5));
-  const c1 = cos(p1), c2 = cos(p2), c3 = cos(p3), c4 = cos(p4), c5 = cos(p5);
-  const s1 = sin(p1), s2 = sin(p2), s3 = sin(p3), s4 = sin(p4), s5 = sin(p5);
-  const waveHeight = a1.mul(s1).add(a2.mul(s2)).add(a3.mul(s3)).add(a4.mul(s4)).add(a5.mul(s5));
-  const offsetX = d1.x.mul(0.85).mul(a1).mul(c1).add(d2.x.mul(0.80).mul(a2).mul(c2)).add(d3.x.mul(0.70).mul(a3).mul(c3)).add(d4.x.mul(0.55).mul(a4).mul(c4)).add(d5.x.mul(0.40).mul(a5).mul(c5));
-  const offsetZ = d1.y.mul(0.85).mul(a1).mul(c1).add(d2.y.mul(0.80).mul(a2).mul(c2)).add(d3.y.mul(0.70).mul(a3).mul(c3)).add(d4.y.mul(0.55).mul(a4).mul(c4)).add(d5.y.mul(0.40).mul(a5).mul(c5));
-  material.positionNode = positionLocal.add(vec3(offsetX.mul(waveMask), waveHeight.mul(waveMask), offsetZ.mul(waveMask)));
+  const shoreMask = nodeSmoothstep(0.05, 3.2, depth);
+  const farDamp = float(1.0).sub(nodeSmoothstep(160.0, 480.0, length(localXZ.sub(cameraPosition.xz))));
+  const dispMask = shoreMask.mul(mix(0.16, 1.0, farDamp));
 
-  const fragment = Fn(() => {
+  const d0Sample = texture(u.uOceanDisp0, localXZ.mul(invL0));
+  const d1Sample = texture(u.uOceanDisp1, localXZ.mul(invL1));
+  const disp0 = d0Sample.rgb.mul(2.0).sub(1.0).mul(maxDisp0);
+  const disp1 = d1Sample.rgb.mul(2.0).sub(1.0).mul(maxDisp1);
+  const totalDisp = disp0.add(disp1).mul(dispMask);
+
+  material.positionNode = positionLocal.add(totalDisp);
+  const vDepth = varying(depth, 'vDepth');
+  const vShoreMask = varying(shoreMask, 'vShoreMask');
+  const vLocalXZ = varying(localXZ, 'vLocalXZ');
+
+  // --- Fragment Stage: Physically-Based Spectral Ocean Optics ---
+  const computeWater = Fn(() => {
+    // Use displaced world position for view/lighting, and undisplaced horizontal
+    // ocean coords (vLocalXZ) for spectral slope/foam lookups so crests align
+    // exactly with the FFT vertex displacement without feedback shearing.
     const worldXZ = positionWorld.xz;
-    const windDir = normalize(u.uWindDirection);
-    const windScale = u.uWindSpeed.div(5.0);
-    const waterSample = sampleWaterPatternNode(worldXZ, u.uTime, u.uWaterMap, windDir, windScale);
-    const waterDetail = luminanceNode(waterSample);
-    const waterDetailX = luminanceNode(sampleWaterPatternNode(worldXZ.add(vec2(0.22, 0.0)), u.uTime, u.uWaterMap, windDir, windScale));
-    const waterDetailY = luminanceNode(sampleWaterPatternNode(worldXZ.add(vec2(0.0, 0.22)), u.uTime, u.uWaterMap, windDir, windScale));
-    const mapNormal = texture(u.uWaterNormal, uv().mul(8.0).add(windDir.mul(u.uTime).mul(windScale).mul(0.008))).rgb.mul(2.0).sub(1.0);
-    const normal = normalize(normalWorld.add(vec3(mapNormal.x.mul(0.22).add(waterDetail.sub(waterDetailX).mul(1.35)), mapNormal.z.mul(0.18), mapNormal.y.mul(0.22).add(waterDetail.sub(waterDetailY).mul(1.35)))));
-    const viewDirection = normalize(cameraPosition.sub(positionWorld));
+    const oceanXZ = vLocalXZ;
+    const toCam = cameraPosition.sub(positionWorld);
+    const camDist = length(toCam);
+    const V = toCam.div(max(camDist, 0.0001));
     const sunDir = normalize(u.uSunDirection);
+    const windDir = normalize(u.uWindDirection);
+    const windN = nodeClamp(u.uWindSpeed.div(5.0), 0.0, 3.0);
+
+    // 1. Exact Mipmap-Filtered Dual-Cascade Spectral Slopes + Wave Elevation + Foam.
+    const s0 = texture(u.uOceanSlope0, oceanXZ.mul(invL0));
+    const s1 = texture(u.uOceanSlope1, oceanXZ.mul(invL1));
+    const slope0 = s0.rg.mul(2.0).sub(1.0).mul(maxSlope0);
+    const slope1 = s1.rg.mul(2.0).sub(1.0).mul(maxSlope1);
+    const waveH = s0.b.mul(2.0).sub(1.0).mul(maxDisp0)
+      .add(s1.b.mul(2.0).sub(1.0).mul(maxDisp1))
+      .mul(vShoreMask);
+    const fftFoam = saturate(s0.a.mul(0.85).add(s1.a.mul(0.65)));
+
+    // 2. Dual-Layer Baked 256x256 JONSWAP Capillary Spectral Ripples + Lacy Foam
+    //    (packed in the same 2 atlas fetches -> zero extra foam texture lookups!).
+    const flowRate = mix(0.032, 0.095, nodeClamp(windN.mul(0.5), 0.0, 1.0));
+    const capFlowA = windDir.mul(u.uTime.mul(flowRate));
+    const capFlowB = rotate2(windDir, -0.72).mul(u.uTime.mul(flowRate.mul(1.28)));
+    const capUvA = oceanXZ.mul(0.165).sub(capFlowA);
+    const capUvB = rotate2(oceanXZ.mul(0.375), 0.68).sub(capFlowB);
+    const detA = texture(u.uOceanDetail, capUvA);
+    const detB = texture(u.uOceanDetail, capUvB);
+
+    const capSlopeA = detA.rg.mul(2.0).sub(1.0);
+    const capSlopeB = rotate2(detB.rg.mul(2.0).sub(1.0), -0.68);
+    const capStrength = mix(0.32, 0.54, nodeClamp(windN.mul(0.5), 0.0, 1.0));
+    const capDistFade = mix(1.0, 0.16, nodeSmoothstep(18.0, 220.0, camDist));
+
+    // Optional user PBR normal map layer (when Water PBR is enabled in TerrainEditor).
+    const pbrN = texture(u.uWaterNormal, oceanXZ.mul(0.09).sub(capFlowA.mul(0.6))).rgb.mul(2.0).sub(1.0);
+    const pbrSlope = pbrN.xy.mul(0.14).mul(u.uPBREnabled);
+
+    // Exact linear superposition of world-space partial derivatives (dY/dX, dY/dZ).
+    const macroSlope = slope0.add(slope1).mul(1.42).mul(mix(0.35, 1.0, vShoreMask));
+    const microSlope = capSlopeA.mul(0.58).add(capSlopeB.mul(0.42)).mul(capStrength).add(pbrSlope).mul(capDistFade);
+    const totalSlope = macroSlope.add(microSlope);
+    const N = normalize(vec3(totalSlope.x.negate(), 1.0, totalSlope.y.negate()));
+
+    // Lighting factors from sun elevation (day / golden hour / twilight / night).
     const daylight = nodeSmoothstep(-0.08, 0.22, sunDir.y);
-    const d = nodeClamp(depth, 0.0, 24.0);
-    const depthMix = nodeSmoothstep(0.0, 13.0, d);
-    const waterDarkScale = mix(0.35, 3.0, u.uWaterDarkness);
-    const sunAngleFactor = float(1.0).div(max(sunDir.y, 0.12));
-    const lightPath = d.mul(sunAngleFactor);
-    const spectralTransmittance = exp(vec3(0.18, 0.10, 0.04).mul(waterDarkScale).mul(lightPath).negate());
-    const spectralAbsorption = float(1.0).sub(spectralTransmittance.g);
-    const spectralAlpha = float(1.0).sub(exp(lightPath.mul(-0.32)));
-    const terrainHeight = u.uWaterLevel.sub(depth);
-    const seabedColor = sampleSeabedNode(worldXZ, terrainHeight, u);
-    let baseColor = mix(seabedColor, mix(waterEffectiveShallowNode(u), waterEffectiveDeepNode(u), spectralAbsorption), u.uRefractionEnabled.greaterThan(0.5).select(spectralAbsorption, float(1.0)));
-    baseColor = mix(baseColor, waterSample, mix(0.16, 0.055, spectralAbsorption));
-    baseColor = baseColor.mul(mix(1.08, 0.64, spectralAbsorption)).mul(mix(0.52, 1.0, daylight));
-    const ripple = waterRippleSignalNode(worldXZ, u.uTime, windDir, windScale);
-    const rippleFine = waterRippleSignalNode(worldXZ.mul(1.73).add(vec2(19.0, -31.0)), u.uTime.mul(1.19), windDir, windScale);
-    const rippleCrest = nodeSmoothstep(0.42, 1.0, ripple.mul(0.62).add(rippleFine.mul(0.38)));
-    baseColor = baseColor.add(ripple.mul(mix(0.025, 0.010, spectralAbsorption)));
-    const nDotV = max(dot(normal, viewDirection), 0.001);
-    const fresnel = pow(float(1.0).sub(nDotV), 3.0);
-    const reflectedY = reflect(viewDirection.negate(), normal).y;
-    const skyMix = nodeSmoothstep(-0.15, 0.75, reflectedY);
-    const skyReflection = mix(mix(vec3(0.02, 0.05, 0.10), vec3(0.06, 0.10, 0.18), skyMix), mix(vec3(0.38, 0.66, 0.78), vec3(0.86, 0.95, 1.0), skyMix), daylight);
-    let color = mix(baseColor, skyReflection, nodeClamp(float(0.10).add(fresnel.mul(0.54)), 0.0, 0.68));
-    const sunFacing = nodeSmoothstep(-0.05, 0.65, max(dot(normal, sunDir), 0.0));
-    const glint = (float(0.075).add(sunFacing.mul(0.18))).mul(float(0.62).add(rippleCrest.mul(0.38))).mul(float(1.0).sub(depthMix.mul(0.18))).mul(mix(0.03, 1.0, daylight));
-    color = color.add(vec3(1.0, 0.95, 0.8).mul(glint));
-    const shore = float(1.0).sub(nodeSmoothstep(0.0, 2.4, depth));
-    const foam = shore.mul(nodeSmoothstep(0.18, 0.78, ripple.mul(0.42).add(0.35))).add(nodeSmoothstep(0.74, 0.98, waterDetail).mul(nodeSmoothstep(0.5, 3.8, depth)).mul(0.07));
-    color = mix(color, u.uFoamColor, foam.mul(0.32));
-    const fogAmount = nodeSmoothstep(260.0, 520.0, length(cameraPosition.sub(positionWorld))).mul(0.42);
-    color = mix(color, u.uFogColor, fogAmount);
-    const visibility = nodeSmoothstep(-0.1, 0.35, depth);
-    const alpha = nodeClamp(mix(u.uWaterAlphaShallow, u.uWaterAlphaDeep, spectralAlpha).mul(mix(0.75, 1.25, u.uWaterDarkness)).add(fresnel.mul(0.16)).add(shore.mul(0.08)).mul(visibility), 0.0, u.uWaterAlphaMax);
-    return vec4(color, alpha);
+    const sunset = nodeSmoothstep(-0.06, 0.06, sunDir.y)
+      .mul(float(1.0).sub(nodeSmoothstep(0.08, 0.34, sunDir.y)));
+    const sunColor = mix(vec3(1.0, 0.48, 0.18), vec3(1.0, 0.96, 0.88), nodeSmoothstep(0.02, 0.30, sunDir.y));
+
+    // Physical Schlick Fresnel driven by uWaterIOR (F0 = 0.0204 at IOR 1.333).
+    const ior = max(u.uWaterIOR, 1.01);
+    const f0Root = ior.sub(1.0).div(ior.add(1.0));
+    const f0 = f0Root.mul(f0Root);
+    const NdotV = max(dot(N, V), 0.001);
+    const NdotL = max(dot(N, sunDir), 0.0);
+    const fresnel = f0.add(float(1.0).sub(f0).mul(pow(float(1.0).sub(NdotV), 5.0)));
+
+    // --- 3. Sun-Aware Atmospheric Sky & Cloud Reflection ---
+    const R = reflect(V.negate(), N);
+    const ry = max(R.y, 0.015);
+    const skyZenith = mix(
+      vec3(0.003, 0.008, 0.022),
+      mix(vec3(0.036, 0.145, 0.39), vec3(0.068, 0.105, 0.26), sunset),
+      daylight,
+    );
+    const skyHorizon = mix(
+      vec3(0.012, 0.024, 0.050),
+      mix(vec3(0.28, 0.50, 0.70), vec3(0.92, 0.38, 0.14), sunset),
+      daylight,
+    );
+    const horizonMix = pow(float(1.0).sub(saturate(ry)), 2.6);
+    let skyReflection = mix(skyZenith, skyHorizon, horizonMix);
+
+    // Drifting sky-cloud luminance reflection.
+    const cloudReflUV = R.xz.div(ry.add(0.20)).mul(0.48).sub(windDir.mul(u.uTime.mul(0.008)));
+    const cloudPatch = nodeSmoothstep(0.44, 0.80, waterNoise2(cloudReflUV).mul(0.65).add(waterNoise2(cloudReflUV.mul(2.3)).mul(0.35)));
+    const cloudTint = mix(vec3(0.025, 0.035, 0.065), mix(vec3(0.76, 0.84, 0.92), vec3(1.0, 0.56, 0.30), sunset), daylight);
+    skyReflection = mix(skyReflection, cloudTint, cloudPatch.mul(0.28).mul(nodeSmoothstep(0.02, 0.24, ry)));
+
+    // Mie forward-scattering solar disc & halo in reflected sky.
+    const RdotL = max(dot(R, sunDir), 0.0);
+    const skySunHalo = pow(RdotL, 10.0).mul(0.24).add(pow(RdotL, 96.0).mul(1.35));
+    skyReflection = skyReflection.add(sunColor.mul(skySunHalo).mul(daylight));
+
+    // --- 4. Volumetric RGB Beer-Lambert + Refracted Seabed + Chromatic Voronoi Caustics ---
+    const d = max(vDepth, 0.0);
+    const darkScale = mix(0.30, 2.65, u.uWaterDarkness);
+    const viewPath = d.div(max(V.y, 0.28));
+
+    // Per-channel physical Beer-Lambert extinction (red fastest, blue deepest).
+    const extinction = vec3(0.46, 0.145, 0.060).mul(darkScale);
+    const transmittance = exp(extinction.mul(viewPath).negate());
+
+    // Snell-refracted seabed coordinates.
+    const refractStrength = ior.sub(1.0).mul(2.4).mul(min(d.mul(0.36), 1.45));
+    const refractedXZ = worldXZ.add(N.xz.mul(refractStrength));
+    const terrainHeight = u.uWaterLevel.sub(vDepth);
+    const seabedAlbedo = sampleSeabedNode(refractedXZ, terrainHeight, u);
+    const seabedShade = mix(0.08, 1.0, daylight).mul(mix(0.46, 1.08, nodeSmoothstep(0.0, 0.58, sunDir.y)));
+
+    // Crisp dual-layer Voronoi caustics (~1.3m cell scale) with RGB chromatic
+    // dispersion projected along refracted sun rays onto shallow sunlit seabeds.
+    const causticProj = refractedXZ.sub(sunDir.xz.mul(d.div(max(sunDir.y, 0.34)).mul(0.42)));
+    const cUv1 = causticProj.mul(0.115).sub(windDir.mul(u.uTime.mul(0.032)));
+    const cUv2 = rotate2(causticProj.mul(0.165), 0.84).add(windDir.mul(u.uTime.mul(0.025)));
+    const dispShift = sunDir.xz.mul(0.0085).mul(nodeSmoothstep(0.15, 2.5, d));
+
+    const cR = texture(u.uOceanDetail, cUv1.add(dispShift)).b.mul(0.58)
+      .add(texture(u.uOceanDetail, cUv2.sub(dispShift)).b.mul(0.52));
+    const cG = texture(u.uOceanDetail, cUv1).b.mul(0.58)
+      .add(texture(u.uOceanDetail, cUv2).b.mul(0.52));
+    const cB = texture(u.uOceanDetail, cUv1.sub(dispShift)).b.mul(0.58)
+      .add(texture(u.uOceanDetail, cUv2.add(dispShift)).b.mul(0.52));
+    const causticRGB = vec3(cR, cG, cB).pow(vec3(1.35));
+
+    const causticMask = nodeSmoothstep(0.04, 0.36, d)
+      .mul(exp(d.mul(-0.34).mul(darkScale)))
+      .mul(daylight)
+      .mul(float(1.0).sub(u.uWaterDarkness.mul(0.75)))
+      .mul(u.uRefractionEnabled);
+    const seabedLit = seabedAlbedo.mul(seabedShade)
+      .add(causticRGB.mul(sunColor).mul(causticMask).mul(0.95));
+
+    // Volumetric water in-scattering body color (shallow turquoise -> deep ocean navy).
+    const shallowCol = waterEffectiveShallowNode(u);
+    const deepCol = waterEffectiveDeepNode(u);
+    const depthScatter = float(1.0).sub(exp(d.mul(-0.20).mul(darkScale)));
+    const volumeBase = mix(shallowCol, deepCol, depthScatter);
+    const volumeLit = volumeBase
+      .mul(mix(0.09, 1.0, daylight))
+      .mul(float(0.55).add(NdotL.mul(0.45)));
+
+    const refractedBody = seabedLit.mul(transmittance).add(volumeLit.mul(vec3(1.0).sub(transmittance)));
+    const underwaterColor = u.uRefractionEnabled.greaterThan(0.5).select(refractedBody, volumeLit);
+
+    // --- 5. Subsurface Scattering (SSS) Through Backlit Spectral Wave Crests ---
+    const sssDir = normalize(sunDir.add(N.mul(0.42)));
+    const backScatter = pow(saturate(dot(V, sssDir.negate())), 3.6);
+    const sideScatter = pow(saturate(dot(N, sunDir).mul(0.5).add(0.5)), 2.2).mul(0.24);
+    const crestElev = saturate(waveH.mul(1.85).add(fftFoam.mul(0.55)).add(0.14))
+      .mul(nodeSmoothstep(0.5, 4.0, d));
+    const sssTint = mix(vec3(0.015, 0.44, 0.42), vec3(0.08, 0.68, 0.54), float(1.0).sub(u.uWaterDarkness));
+    const sssGlow = sssTint.mul(backScatter.mul(1.35).add(sideScatter))
+      .mul(crestElev)
+      .mul(daylight)
+      .mul(float(1.0).sub(u.uWaterDarkness.mul(0.68)));
+
+    // --- 6. AAA Multi-Scale Lacy Cellular Seafoam (Shoreline Surf + Persistent FFT Whitecaps) ---
+    // Reuse lacy Voronoi bubble foam directly from our 2 already-sampled detail fetches!
+    const lacyBubble = detA.a.mul(0.58).add(detB.a.mul(0.42));
+    const shoreBand = float(1.0).sub(nodeSmoothstep(0.0, 1.15, d));
+    // Rhythmic surf lines rolling gently onto the beach, carved by lacy cellular foam.
+    const swashPhase = sin(d.mul(7.2).sub(u.uTime.mul(2.25)).add(lacyBubble.mul(2.6))).mul(0.5).add(0.5);
+    const swashLines = nodeSmoothstep(0.54, 0.86, swashPhase.mul(shoreBand).add(lacyBubble.mul(0.42).mul(shoreBand)))
+      .mul(nodeSmoothstep(0.04, 0.22, d));
+    const contactFroth = float(1.0).sub(nodeSmoothstep(0.0, 0.24, d))
+      .mul(nodeSmoothstep(0.26, 0.72, lacyBubble.add(0.22)));
+    const shoreFoam = saturate(contactFroth.mul(0.92).add(swashLines.mul(0.62)));
+
+    // Open-ocean breaking crests & lingering foam trails driven by real 2D FFT Jacobian.
+    const whitecapMask = nodeSmoothstep(0.36, 0.78, fftFoam.mul(1.45).add(lacyBubble.sub(0.48).mul(0.75)))
+      .mul(nodeSmoothstep(1.4, 5.0, d))
+      .mul(nodeSmoothstep(0.25, 1.25, windN))
+      .mul(0.85);
+
+    const totalFoam = saturate(shoreFoam.add(whitecapMask));
+    const foamLighting = mix(
+      vec3(0.07, 0.10, 0.17),
+      sunColor.mul(float(0.46).add(NdotL.mul(0.54))).add(skyHorizon.mul(0.28)),
+      daylight,
+    );
+    const foamLit = u.uFoamColor.mul(foamLighting);
+
+    // --- 7. Bruneton/Toksvig Variance-Filtered Smith-GGX Dual-Lobe Specular ---
+    const H = normalize(sunDir.add(V));
+    const NdotH = max(dot(N, H), 0.0);
+    const unresolvedVar = mix(0.0, 0.022, nodeSmoothstep(14.0, 240.0, camDist))
+      .mul(float(0.65).add(nodeClamp(windN, 0.0, 2.0).mul(0.22)));
+    const roughGlitter = sqrt(float(0.024 * 0.024).add(unresolvedVar.mul(0.65)));
+    const roughSheen = sqrt(float(0.145 * 0.145).add(unresolvedVar.mul(1.9)));
+
+    const specGlitter = min(ggxSmithSpecularNode(NdotH, NdotV, NdotL, roughGlitter).mul(fresnel).mul(NdotL).mul(0.95), 7.5);
+    const specSheen = min(ggxSmithSpecularNode(NdotH, NdotV, NdotL, roughSheen).mul(fresnel).mul(NdotL).mul(0.55), 2.2);
+    let specular = sunColor.mul(specGlitter.add(specSheen)).mul(daylight);
+
+    // Subtle cool moonlit glint at night.
+    const moonDir = normalize(vec3(-0.35, 0.65, -0.55));
+    const moonH = normalize(moonDir.add(V));
+    const moonNdotL = max(dot(N, moonDir), 0.0);
+    const moonSpec = min(ggxSmithSpecularNode(max(dot(N, moonH), 0.0), NdotV, moonNdotL, max(roughGlitter.mul(1.8), 0.06)).mul(fresnel).mul(0.10), 0.35);
+    specular = specular.add(vec3(0.55, 0.72, 1.0).mul(moonSpec).mul(float(1.0).sub(daylight)));
+
+    // --- 8. Above-Water Composition + Underwater Snell's Window ---
+    const bodyWithSSS = underwaterColor.add(sssGlow);
+    let aboveColor = mix(bodyWithSSS, skyReflection, nodeClamp(fresnel.mul(0.94), 0.0, 0.95));
+    aboveColor = aboveColor.add(specular.mul(float(1.0).sub(totalFoam.mul(0.88))));
+    aboveColor = mix(aboveColor, foamLit, totalFoam.mul(0.90));
+
+    // Underwater view looking up at the surface: bright refracted Snell's Window
+    // inside the critical angle (~48.6 deg for IOR 1.333) surrounded by TIR.
+    const underN = N.negate();
+    const underCos = max(dot(underN, V), 0.0);
+    const snellWindow = nodeSmoothstep(0.60, 0.74, underCos);
+    const tirColor = deepCol.mul(mix(0.12, 0.85, daylight)).mul(0.65);
+    const underColor = mix(tirColor, skyReflection.mul(1.15).add(specular.mul(0.5)), snellWindow);
+
+    const isAboveWater = frontFacing.or(cameraPosition.y.greaterThanEqual(u.uWaterLevel.add(0.25)));
+    const surfaceColor = isAboveWater.select(aboveColor, underColor);
+
+    // Feather-soft beach edge; ramp to high opacity beyond 0.45m when refraction
+    // is enabled so refracted seabed + caustics never ghost over un-refracted terrain.
+    const edgeFade = nodeSmoothstep(-0.04, 0.24, vDepth);
+    const refractAlpha = mix(float(0.62), u.uWaterAlphaMax, nodeSmoothstep(0.08, 0.48, d));
+    const plainAlpha = nodeClamp(
+      mix(u.uWaterAlphaShallow, u.uWaterAlphaDeep, float(1.0).sub(transmittance.g))
+        .mul(mix(0.78, 1.22, u.uWaterDarkness))
+        .add(fresnel.mul(0.28)),
+      0.0,
+      u.uWaterAlphaMax,
+    );
+    const baseAlpha = u.uRefractionEnabled.greaterThan(0.5).select(refractAlpha, plainAlpha);
+    const finalAlpha = isAboveWater.select(
+      nodeClamp(baseAlpha.add(totalFoam.mul(0.35)), 0.0, u.uWaterAlphaMax).mul(edgeFade),
+      float(0.94).mul(edgeFade),
+    );
+
+    return vec4(surfaceColor, finalAlpha);
   });
 
-  material.fragmentNode = fragment();
+  const waterOutput = computeWater();
+  material.colorNode = waterOutput.rgb;
+  material.opacityNode = waterOutput.a;
   material.userData.seabedPlaceholder = seabedPlaceholder;
   return material;
 }
@@ -1125,12 +1472,13 @@ export class TerrainRegion {
     this.maxHeight = options.maxHeight ?? DEFAULT_MAX_HEIGHT;
     this.waterLevel = options.waterLevel ?? DEFAULT_WATER_LEVEL;
     this.waterEnabled = options.waterEnabled ?? true;
-    this.waterShallowColor = options.waterShallowColor ?? 0x63c6d6;
-    this.waterDeepColor = options.waterDeepColor ?? 0x0c4a66;
-    this.waterFoamColor = options.waterFoamColor ?? 0xe8fbff;
+    this.waterShallowColor = options.waterShallowColor ?? 0x189db2;
+    this.waterDeepColor = options.waterDeepColor ?? 0x03182c;
+    this.waterFoamColor = options.waterFoamColor ?? 0xf2f9ff;
     this.waterShallowAlpha = options.waterShallowAlpha ?? 0.5;
     this.waterDeepAlpha = options.waterDeepAlpha ?? 0.94;
-    this.waterMaxAlpha = options.waterMaxAlpha ?? 0.97;
+    this.waterMaxAlpha = options.waterMaxAlpha ?? 0.985;
+    this.addOceanSkirt = options.addOceanSkirt ?? true;
     this.textureDensity = options.textureDensity ?? DEFAULT_TEXTURE_DENSITY;
     this.textureHeights = { ...DEFAULT_TEXTURE_HEIGHTS, ...options.textureHeights };
     this.textureBlendWidth = options.textureBlendWidth ?? DEFAULT_TEXTURE_BLEND_WIDTH;
@@ -1179,6 +1527,10 @@ export class TerrainRegion {
       });
     }
 
+    this.oceanSpectrum = new OceanSpectrum({
+      windDirection: this.windDirection,
+      windSpeed: this.windSpeed,
+    });
     this.group = new THREE.Group();
     this.terrainMesh = this.createTerrainMesh();
     this.collisionMesh = this.createCollisionMesh();
@@ -1283,10 +1635,20 @@ export class TerrainRegion {
       waterDarkness: this.waterDarkness,
       environment: this.environment,
       refractionEnabled: this.refractionEnabled,
+      oceanSpectrum: this.oceanSpectrum,
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.y = this.waterLevel;
     mesh.renderOrder = 4;
+    if (this.addOceanSkirt) {
+      const skirtGeo = createOceanSkirtGeometry(this.heightMap, this.getRenderGeometryOptions());
+      const skirtMesh = new THREE.Mesh(skirtGeo, material);
+      skirtMesh.name = 'TerrainRegionOceanSkirt';
+      skirtMesh.renderOrder = 4;
+      mesh.add(skirtMesh);
+      mesh.userData.oceanSkirtMesh = skirtMesh;
+      this.oceanSkirtMesh = skirtMesh;
+    }
     return mesh;
   }
 
@@ -1434,10 +1796,16 @@ export class TerrainRegion {
     this.terrainMesh.geometry.dispose();
     this.collisionMesh.geometry.dispose();
     this.waterMesh.geometry.dispose();
+    if (this.oceanSkirtMesh) {
+      this.oceanSkirtMesh.geometry.dispose();
+    }
 
     this.terrainMesh.geometry = createTerrainGeometry(this.heightMap, this.getRenderGeometryOptions());
     this.collisionMesh.geometry = createTerrainGeometry(this.heightMap, this.getCollisionGeometryOptions());
     this.waterMesh.geometry = createWaterGeometry(this.heightMap, this.getRenderGeometryOptions());
+    if (this.oceanSkirtMesh) {
+      this.oceanSkirtMesh.geometry = createOceanSkirtGeometry(this.heightMap, this.getRenderGeometryOptions());
+    }
 
     if (this.boundaryFrame) {
       this.group.remove(this.boundaryFrame);
@@ -1641,11 +2009,29 @@ export class TerrainRegion {
   update(elapsedTime) {
     if (!this.waterEnabled) return this;
 
+    if (this.oceanSpectrum) {
+      this.oceanSpectrum.update(elapsedTime);
+    }
+
     if (this.waterMesh.material.uniforms?.uTime) {
       this.waterMesh.material.uniforms.uTime.value = elapsedTime;
     }
 
     return this;
+  }
+
+  getWaterSurfaceHeight(worldX, worldZ) {
+    if (!this.waterEnabled || !this.oceanSpectrum) return this.waterLevel;
+    const half = this.regionSize / 2;
+    let depth = 24.0;
+    if (Math.abs(worldX) <= half && Math.abs(worldZ) <= half) {
+      const sampleX = ((worldX + half) / this.regionSize) * (this.samples - 1);
+      const sampleZ = ((worldZ + half) / this.regionSize) * (this.samples - 1);
+      depth = this.waterLevel - sampleHeightMap(this.heightMap, this.samples, sampleX, sampleZ);
+    }
+    if (depth <= 0.05) return this.waterLevel;
+    const mask = smoothstep(0.05, 3.2, depth);
+    return this.waterLevel + this.oceanSpectrum.sampleHeight(worldX, worldZ) * mask;
   }
 
   getHeightmapStats() {
@@ -1738,6 +2124,7 @@ export class TerrainRegion {
     if (wu?.uWindDirection) {
       wu.uWindDirection.value.set(vec[0], vec[1]).normalize();
     }
+    this.oceanSpectrum?.setWindDirection(vec[0], vec[1]);
     return this;
   }
 
@@ -1747,6 +2134,7 @@ export class TerrainRegion {
     if (wu?.uWindSpeed) {
       wu.uWindSpeed.value = this.windSpeed;
     }
+    this.oceanSpectrum?.setWindSpeed(this.windSpeed);
     return this;
   }
 
@@ -1818,6 +2206,10 @@ export class TerrainRegion {
     this.terrainMesh.geometry.dispose();
     this.collisionMesh.geometry.dispose();
     this.waterMesh.geometry.dispose();
+    if (this.oceanSkirtMesh) {
+      this.oceanSkirtMesh.geometry.dispose();
+    }
+    this.oceanSpectrum?.dispose();
     this.terrainMesh.material.dispose();
     this.collisionMesh.material.dispose();
     this.waterMesh.material.dispose();
