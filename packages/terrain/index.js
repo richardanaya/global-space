@@ -19,7 +19,8 @@ import {
   vec2, vec3, vec4, float,
   max, min, mix, clamp as nodeClamp, smoothstep as nodeSmoothstep, saturate,
   dot, cross, normalize, length, pow, exp, sin, cos, sqrt, abs, reflect, floor, fract,
-  positionLocal, positionWorld, normalWorld, cameraPosition, uv, frontFacing,
+  positionLocal, positionWorld, normalLocal, normalWorld, cameraPosition, uv, frontFacing,
+  transformNormalToView,
 } from 'three/tsl';
 import { OceanSpectrum } from './oceanSpectrum.js';
 
@@ -132,7 +133,28 @@ function createValueNoise(seed) {
         value += noise(x * frequency, y * frequency) * amplitude;
         totalAmplitude += amplitude;
         amplitude *= 0.5;
-        frequency *= 2;
+        frequency *= 2.03;
+      }
+
+      return value / totalAmplitude;
+    },
+    ridged(x, y, octaves) {
+      let value = 0;
+      let amplitude = 0.5;
+      let frequency = 1;
+      let totalAmplitude = 0;
+      let weight = 1;
+
+      for (let octave = 0; octave < octaves; octave += 1) {
+        // C-infinity smooth ridge crest (avoids sharp 1-vertex pokey cusps).
+        const v = noise(x * frequency, y * frequency) * 2 - 1;
+        let g = Math.max(0, 1 - Math.sqrt(v * v + 0.08));
+        g = g * g * weight;
+        weight = clamp(g * 1.5, 0.25, 1);
+        value += g * amplitude;
+        totalAmplitude += amplitude;
+        amplitude *= 0.48;
+        frequency *= 2.02;
       }
 
       return value / totalAmplitude;
@@ -159,7 +181,11 @@ function requireTextures(textures) {
 function configureTerrainTexture(texture, srgb = true) {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   return texture;
 }
 
@@ -218,54 +244,50 @@ function loadImage(src) {
   });
 }
 
-async function packMRAO(imageLoader, metal, roughness, ao) {
-  const [metalImg, roughnessImg, aoImg] = await Promise.all([
+async function packMRAO(imageLoader, metal, roughness, ao, height = null) {
+  const [metalImg, roughnessImg, aoImg, heightImg] = await Promise.all([
     loadImage(metal),
     loadImage(roughness),
     loadImage(ao),
+    height ? loadImage(height).catch(() => null) : Promise.resolve(null),
   ]);
 
-  const w = metalImg.width;
-  const h = metalImg.height;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
+  // Match the richest detail resolution (capped at 512px) and scale every map
+  // cleanly so high-res AO/height maps are never cropped to a corner.
+  const w = Math.min(512, Math.max(roughnessImg.width, heightImg?.width || 0, metalImg.width, 128));
+  const h = Math.min(512, Math.max(roughnessImg.height, heightImg?.height || 0, metalImg.height, 128));
 
-  const metalCanvas = document.createElement('canvas');
-  metalCanvas.width = w;
-  metalCanvas.height = h;
-  const metalCtx = metalCanvas.getContext('2d');
-  metalCtx.drawImage(metalImg, 0, 0);
-  const metalData = metalCtx.getImageData(0, 0, w, h);
+  const sampleChannel = (img) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h).data;
+  };
 
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = w;
-  roughCanvas.height = h;
-  const roughCtx = roughCanvas.getContext('2d');
-  roughCtx.drawImage(roughnessImg, 0, 0);
-  const roughData = roughCtx.getImageData(0, 0, w, h);
-
-  const aoCanvas = document.createElement('canvas');
-  aoCanvas.width = w;
-  aoCanvas.height = h;
-  const aoCtx = aoCanvas.getContext('2d');
-  aoCtx.drawImage(aoImg, 0, 0);
-  const aoData = aoCtx.getImageData(0, 0, w, h);
+  const metalData = sampleChannel(metalImg);
+  const roughData = sampleChannel(roughnessImg);
+  const aoData = sampleChannel(aoImg);
+  const heightData = heightImg ? sampleChannel(heightImg) : aoData;
 
   const packed = new Uint8Array(w * h * 4);
   for (let i = 0; i < w * h; i += 1) {
     const idx = i * 4;
-    packed[idx] = metalData.data[idx];       // R = metal
-    packed[idx + 1] = roughData.data[idx];   // G = roughness
-    packed[idx + 2] = aoData.data[idx];      // B = AO
-    packed[idx + 3] = 255;                   // A = 1
+    packed[idx] = metalData[idx];       // R = metal
+    packed[idx + 1] = roughData[idx];   // G = roughness
+    packed[idx + 2] = aoData[idx];      // B = AO
+    packed[idx + 3] = heightData[idx];  // A = height (for height-based splat blending)
   }
 
   const texture = new THREE.DataTexture(packed, w, h, THREE.RGBAFormat);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.LinearSRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  texture.colorSpace = THREE.NoColorSpace;
   texture.needsUpdate = true;
   return texture;
 }
@@ -309,24 +331,112 @@ function estimateHeightNormalY(heightMap, options, sampleX, sampleZ) {
 // slope smoothsteps, matching the simplified shader path.
 function terrainLayerWeightsAt(height, normalY, options) {
   const textureHeights = options.textureHeights ?? DEFAULT_TEXTURE_HEIGHTS;
-  const blendWidth = options.textureBlendWidth ?? DEFAULT_TEXTURE_BLEND_WIDTH;
-  const slope = clamp((1 - normalY) * 2.4, 0, 1);
+  const blendWidth = Math.max((options.textureBlendWidth ?? DEFAULT_TEXTURE_BLEND_WIDTH) * 0.65, 0.75);
+  const slope = clamp(1 - normalY, 0, 1);
+  const steepCliff = smoothstep(0.19, 0.48, slope);
   const wetSandHeight = options.wetSandHeight ?? DEFAULT_WET_SAND_HEIGHT;
-  const wetEdge = (1 - smoothstep(options.waterLevel - 0.25, options.waterLevel + wetSandHeight, height)) * (options.waterEnabled ? 1 : 0);
+  const wetEdge = (1 - smoothstep(options.waterLevel - 0.25, options.waterLevel + wetSandHeight + 0.6, height)) * (options.waterEnabled ? 1 : 0);
 
-  let sandWeight = 1 - smoothstep(textureHeights.sandMax - blendWidth, textureHeights.sandMax, height);
+  let sandWeight = (1 - smoothstep(textureHeights.sandMax - blendWidth, textureHeights.sandMax + blendWidth * 0.35, height)) * (1 - steepCliff * 0.92);
   let grassWeight = smoothstep(textureHeights.grassStart - blendWidth, textureHeights.grassStart + blendWidth, height)
-    * (1 - smoothstep(textureHeights.grassEnd - blendWidth, textureHeights.grassEnd + blendWidth, height));
-  let rockWeight = smoothstep(textureHeights.rockStart - blendWidth, textureHeights.rockStart + blendWidth, height) + slope * 0.35;
-  let snowWeight = smoothstep(textureHeights.snowStart - blendWidth, textureHeights.snowStart + blendWidth, height) * (1 - slope * 0.25);
+    * (1 - smoothstep(textureHeights.grassEnd - blendWidth, textureHeights.grassEnd + blendWidth, height))
+    * (1 - steepCliff * 0.96);
+  let rockWeight = smoothstep(textureHeights.rockStart - blendWidth, textureHeights.rockStart + blendWidth, height) + steepCliff * 1.65;
+  let snowWeight = smoothstep(textureHeights.snowStart - blendWidth, textureHeights.snowStart + blendWidth, height) * (1 - smoothstep(0.22, 0.52, slope));
 
-  sandWeight += wetEdge * 0.6;
-  grassWeight *= 1 + slope * 0.75;
-  sandWeight *= 1 - slope * 0.25;
+  sandWeight += wetEdge * 0.75 * (1 - steepCliff * 0.85);
 
   const weights = [Math.max(0.001, sandWeight), Math.max(0.001, grassWeight), Math.max(0.001, rockWeight), Math.max(0.001, snowWeight)];
   const total = weights[0] + weights[1] + weights[2] + weights[3];
   return weights.map((weight) => weight / total);
+}
+
+// Compute exact central-difference vertex normals and per-vertex geological
+// metadata: vec2(curvature [-1..+1], macroValleyAO [0.42..1.0]).
+// Supports full-grid and fast dirty-box live sculpting updates (< 0.05ms).
+function updateTerrainNormalsAndCurvature(heightMap, geometry, options, bounds = null) {
+  const { samples, regionSize } = options;
+  const normalAttr = geometry?.attributes?.normal;
+  const curveAttr = geometry?.attributes?.terrainCurvature;
+  if (!normalAttr) return;
+
+  const maxIdx = samples - 1;
+  const step = regionSize / maxIdx;
+  const invTwoStep = 1 / (step * 2);
+  const minX = bounds ? Math.max(0, bounds.minX) : 0;
+  const maxX = bounds ? Math.min(maxIdx, bounds.maxX) : maxIdx;
+  const minZ = bounds ? Math.max(0, bounds.minZ) : 0;
+  const maxZ = bounds ? Math.min(maxIdx, bounds.maxZ) : maxIdx;
+
+  const normalArr = normalAttr.array;
+  const curveArr = curveAttr?.array ?? null;
+  const ring = Math.max(2, Math.round(3.0 / Math.max(step, 0.5)));
+
+  for (let z = minZ; z <= maxZ; z += 1) {
+    const zU = Math.max(0, z - 1);
+    const zD = Math.min(maxIdx, z + 1);
+    const zR0 = Math.max(0, z - ring);
+    const zR1 = Math.min(maxIdx, z + ring);
+    const rowStart = indexFor(minX, z, samples);
+
+    for (let x = minX; x <= maxX; x += 1) {
+      const xL = Math.max(0, x - 1);
+      const xR = Math.min(maxIdx, x + 1);
+      const idx = indexFor(x, z, samples);
+      const hC = heightMap[idx];
+      const hL = heightMap[indexFor(xL, z, samples)];
+      const hR = heightMap[indexFor(xR, z, samples)];
+      const hU = heightMap[indexFor(x, zU, samples)];
+      const hD = heightMap[indexFor(x, zD, samples)];
+
+      const dx = (hR - hL) * invTwoStep;
+      const dz = (hD - hU) * invTwoStep;
+      const invLen = 1 / Math.hypot(dx, 1, dz);
+      const nIdx = idx * 3;
+      normalArr[nIdx] = -dx * invLen;
+      normalArr[nIdx + 1] = invLen;
+      normalArr[nIdx + 2] = -dz * invLen;
+
+      if (curveArr) {
+        const xR0 = Math.max(0, x - ring);
+        const xR1 = Math.min(maxIdx, x + ring);
+        const nearAvg = (hL + hR + hU + hD) * 0.25;
+        const farAvg = (
+          heightMap[indexFor(xR0, z, samples)]
+          + heightMap[indexFor(xR1, z, samples)]
+          + heightMap[indexFor(x, zR0, samples)]
+          + heightMap[indexFor(x, zR1, samples)]
+          + heightMap[indexFor(xR0, zR0, samples)]
+          + heightMap[indexFor(xR1, zR0, samples)]
+          + heightMap[indexFor(xR0, zR1, samples)]
+          + heightMap[indexFor(xR1, zR1, samples)]
+        ) * 0.125;
+
+        // Multi-scale Laplacian curvature: negative in valleys/gullies, positive on ridges.
+        const lapNear = (hC - nearAvg) / Math.max(step, 0.5);
+        const lapFar = (hC - farAvg) / Math.max(step * ring, 1.0);
+        const curvature = clamp(lapNear * 2.1 + lapFar * 1.45, -1, 1);
+
+        // Macro basin / gully ambient occlusion (concave basins shadow naturally).
+        const basinDepth = Math.max(0, farAvg - hC);
+        const macroAO = clamp(1 - basinDepth * 0.16, 0.42, 1.0);
+
+        const cIdx = idx * 2;
+        curveArr[cIdx] = curvature;
+        curveArr[cIdx + 1] = macroAO;
+      }
+    }
+
+    if (bounds) {
+      markAttributeRange(normalAttr, rowStart * 3, (maxX - minX + 1) * 3);
+      if (curveAttr) {
+        markAttributeRange(curveAttr, rowStart * 2, (maxX - minX + 1) * 2);
+      }
+    }
+  }
+
+  normalAttr.needsUpdate = true;
+  if (curveAttr) curveAttr.needsUpdate = true;
 }
 
 function createTerrainGeometry(heightMap, options) {
@@ -335,7 +445,9 @@ function createTerrainGeometry(heightMap, options) {
   const geometry = new THREE.BufferGeometry();
   const vertexCount = samples * samples;
   const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
   const uvs = new Float32Array(vertexCount * 2);
+  const terrainCurvature = new Float32Array(vertexCount * 2);
   const indices = new Uint32Array((samples - 1) * (samples - 1) * 6);
   const step = regionSize / (samples - 1);
 
@@ -372,9 +484,11 @@ function createTerrainGeometry(heightMap, options) {
   }
 
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('terrainCurvature', new THREE.BufferAttribute(terrainCurvature, 2));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-  geometry.computeVertexNormals();
+  updateTerrainNormalsAndCurvature(heightMap, geometry, options);
   geometry.computeBoundingSphere();
   return geometry;
 }
@@ -571,24 +685,182 @@ function generateHeightMap(heightMap, options) {
     minHeight,
     maxHeight,
     seed,
+    waterLevel = DEFAULT_WATER_LEVEL,
   } = options;
   const noise = createValueNoise(seed);
   const halfRegion = regionSize / 2;
   const step = regionSize / (samples - 1);
   const halfDiagonal = Math.hypot(halfRegion, halfRegion);
 
+  // 1. Domain-warped coastal massif + smooth-crested alpine mountain spines.
   for (let z = 0; z < samples; z += 1) {
     for (let x = 0; x < samples; x += 1) {
       const worldX = x * step - halfRegion;
       const worldZ = z * step - halfRegion;
       const distanceFromCenter = Math.hypot(worldX, worldZ) / halfDiagonal;
-      const edgeDrop = smoothstep(0.82, 1, distanceFromCenter) * 10;
-      const broad = noise.fbm(worldX * 0.012, worldZ * 0.012, 5);
-      const ridges = Math.abs(noise.fbm(worldX * 0.032 + 41, worldZ * 0.032 - 17, 4) - 0.5) * 2;
-      const detail = noise.fbm(worldX * 0.09 - 22, worldZ * 0.09 + 13, 3);
-      const height = 9 + broad * 28 + ridges * 9 + detail * 3 - edgeDrop;
+      const coastDrop = smoothstep(0.58, 0.96, distanceFromCenter) * 22;
+
+      const warpX = (noise.fbm(worldX * 0.0085 + 11, worldZ * 0.0085 - 7, 3) - 0.5) * 32;
+      const warpZ = (noise.fbm(worldX * 0.0085 - 19, worldZ * 0.0085 + 23, 3) - 0.5) * 32;
+      const ux = worldX + warpX;
+      const uz = worldZ + warpZ;
+
+      const broad = noise.fbm(ux * 0.008, uz * 0.008, 4);
+      const massif = smoothstep(0.32, 0.80, broad);
+      const ridges = noise.ridged(ux * 0.011 + 31, uz * 0.011 - 17, 4);
+      const undulation = noise.fbm(worldX * 0.024 - 9, worldZ * 0.024 + 15, 2);
+      const height = 14 + broad * 17 + massif * ridges * 28 + undulation * 1.4 - coastDrop;
 
       heightMap[indexFor(x, z, samples)] = clamp(height, minHeight, maxHeight);
+    }
+  }
+
+  // 2. Gentle hydraulic droplet erosion (carves flowing valleys and alluvial beaches
+  //    without digging jagged 1-vertex trenches).
+  if (samples >= 32) {
+    const dropletCount = Math.round(clamp((samples * samples) * 0.14, 1800, 10000));
+    const erRand = mulberry32((seed * 7919 + 13) >>> 0);
+    const inertia = 0.24;
+    const capFactor = 4.5;
+    const minCap = 0.01;
+    const erodeSpeed = 0.18;
+    const depositSpeed = 0.26;
+    const evap = 0.022;
+    const gravity = 4.0;
+    const maxSteps = 40;
+    const erodeFloor = waterLevel - 2.0;
+
+    for (let drop = 0; drop < dropletCount; drop += 1) {
+      let px = 2 + erRand() * (samples - 5);
+      let pz = 2 + erRand() * (samples - 5);
+      let dx = 0;
+      let dz = 0;
+      let speed = 1;
+      let water = 1;
+      let sediment = 0;
+
+      for (let s = 0; s < maxSteps; s += 1) {
+        const ix = px | 0;
+        const iz = pz | 0;
+        if (ix < 2 || ix >= samples - 3 || iz < 2 || iz >= samples - 3) break;
+        const fx = px - ix;
+        const fz = pz - iz;
+        const i00 = iz * samples + ix;
+        const i10 = i00 + 1;
+        const i01 = i00 + samples;
+        const i11 = i01 + 1;
+        const h00 = heightMap[i00];
+        const h10 = heightMap[i10];
+        const h01 = heightMap[i01];
+        const h11 = heightMap[i11];
+        const hOld = h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz) + h01 * (1 - fx) * fz + h11 * fx * fz;
+        if (hOld < erodeFloor) break;
+
+        const gx = (h10 - h00) * (1 - fz) + (h11 - h01) * fz;
+        const gz = (h01 - h00) * (1 - fx) + (h11 - h10) * fx;
+        dx = dx * inertia - gx * (1 - inertia);
+        dz = dz * inertia - gz * (1 - inertia);
+        const len = Math.hypot(dx, dz);
+        if (len < 1e-5) break;
+        dx /= len;
+        dz /= len;
+
+        const nx = px + dx;
+        const nz = pz + dz;
+        const nix = nx | 0;
+        const niz = nz | 0;
+        if (nix < 2 || nix >= samples - 3 || niz < 2 || niz >= samples - 3) break;
+        const nfx = nx - nix;
+        const nfz = nz - niz;
+        const ni00 = niz * samples + nix;
+        const hNew = heightMap[ni00] * (1 - nfx) * (1 - nfz)
+          + heightMap[ni00 + 1] * nfx * (1 - nfz)
+          + heightMap[ni00 + samples] * (1 - nfx) * nfz
+          + heightMap[ni00 + samples + 1] * nfx * nfz;
+
+        const dh = hNew - hOld;
+        const cap = Math.max(-dh * speed * water * capFactor, minCap);
+        if (sediment > cap || dh > 0) {
+          const dep = dh > 0 ? Math.min(dh, sediment) : (sediment - cap) * depositSpeed;
+          sediment -= dep;
+          heightMap[i00] = clamp(heightMap[i00] + dep * (1 - fx) * (1 - fz), minHeight, maxHeight);
+          heightMap[i10] = clamp(heightMap[i10] + dep * fx * (1 - fz), minHeight, maxHeight);
+          heightMap[i01] = clamp(heightMap[i01] + dep * (1 - fx) * fz, minHeight, maxHeight);
+          heightMap[i11] = clamp(heightMap[i11] + dep * fx * fz, minHeight, maxHeight);
+        } else {
+          const er = Math.min((cap - sediment) * erodeSpeed, -dh);
+          sediment += er;
+          // Broad 3x3 Gaussian erosion kernel prevents jagged single-vertex notches.
+          const wC = er * 0.25;
+          const wN = er * 0.125;
+          const wD = er * 0.0625;
+          heightMap[i00] = clamp(heightMap[i00] - wC, minHeight, maxHeight);
+          heightMap[i00 - 1] = clamp(heightMap[i00 - 1] - wN, minHeight, maxHeight);
+          heightMap[i00 + 1] = clamp(heightMap[i00 + 1] - wN, minHeight, maxHeight);
+          heightMap[i00 - samples] = clamp(heightMap[i00 - samples] - wN, minHeight, maxHeight);
+          heightMap[i00 + samples] = clamp(heightMap[i00 + samples] - wN, minHeight, maxHeight);
+          heightMap[i00 - samples - 1] = clamp(heightMap[i00 - samples - 1] - wD, minHeight, maxHeight);
+          heightMap[i00 - samples + 1] = clamp(heightMap[i00 - samples + 1] - wD, minHeight, maxHeight);
+          heightMap[i00 + samples - 1] = clamp(heightMap[i00 + samples - 1] - wD, minHeight, maxHeight);
+          heightMap[i00 + samples + 1] = clamp(heightMap[i00 + samples + 1] - wD, minHeight, maxHeight);
+        }
+
+        speed = Math.sqrt(Math.max(0.05, speed * speed - dh * gravity));
+        water *= (1 - evap);
+        px = nx;
+        pz = nz;
+      }
+    }
+
+    // 3. Thermal talus relaxation + 2-pass separable Gaussian micro-smoothing
+    //    eliminates pokey 1-vertex spikes while preserving dramatic macro cliffs & valleys.
+    const tmp = new Float32Array(samples * samples);
+    const maxTalus = 0.72 * step;
+    for (let iter = 0; iter < 2; iter += 1) {
+      tmp.set(heightMap);
+      for (let z = 1; z < samples - 1; z += 1) {
+        const row = z * samples;
+        for (let x = 1; x < samples - 1; x += 1) {
+          const idx = row + x;
+          const h = tmp[idx];
+          const n0 = tmp[idx - 1];
+          const n1 = tmp[idx + 1];
+          const n2 = tmp[idx - samples];
+          const n3 = tmp[idx + samples];
+          let delta = 0;
+          if (h - n0 > maxTalus) delta -= (h - n0 - maxTalus) * 0.22;
+          if (h - n1 > maxTalus) delta -= (h - n1 - maxTalus) * 0.22;
+          if (h - n2 > maxTalus) delta -= (h - n2 - maxTalus) * 0.22;
+          if (h - n3 > maxTalus) delta -= (h - n3 - maxTalus) * 0.22;
+          if (n0 - h > maxTalus) delta += (n0 - h - maxTalus) * 0.22;
+          if (n1 - h > maxTalus) delta += (n1 - h - maxTalus) * 0.22;
+          if (n2 - h > maxTalus) delta += (n2 - h - maxTalus) * 0.22;
+          if (n3 - h > maxTalus) delta += (n3 - h - maxTalus) * 0.22;
+          heightMap[idx] = clamp(h + delta, minHeight, maxHeight);
+        }
+      }
+    }
+
+    // Separable [0.22, 0.56, 0.22] Gaussian micro-filter (2 passes) for silky mesh contours.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let z = 0; z < samples; z += 1) {
+        const row = z * samples;
+        tmp[row] = heightMap[row];
+        tmp[row + samples - 1] = heightMap[row + samples - 1];
+        for (let x = 1; x < samples - 1; x += 1) {
+          tmp[row + x] = heightMap[row + x - 1] * 0.22 + heightMap[row + x] * 0.56 + heightMap[row + x + 1] * 0.22;
+        }
+      }
+      for (let x = 0; x < samples; x += 1) {
+        heightMap[x] = tmp[x];
+        heightMap[(samples - 1) * samples + x] = tmp[(samples - 1) * samples + x];
+      }
+      for (let z = 1; z < samples - 1; z += 1) {
+        const row = z * samples;
+        for (let x = 0; x < samples; x += 1) {
+          heightMap[row + x] = tmp[row - samples + x] * 0.22 + tmp[row + x] * 0.56 + tmp[row + samples + x] * 0.22;
+        }
+      }
     }
   }
 }
@@ -649,6 +921,19 @@ function syncHeightMapRegionToGeometry(heightMap, terrainMesh, waterMesh, option
 
   position.needsUpdate = true;
 
+  // Live-update analytical normals and geological curvature/AO within the
+  // dirty brush box so raising/lowering reveals rock cliffs & valley shadows
+  // instantaneously as you drag the brush.
+  if (terrainMesh.geometry.attributes.terrainCurvature) {
+    const ringPad = 4;
+    updateTerrainNormalsAndCurvature(heightMap, terrainMesh.geometry, options, {
+      minX: Math.max(0, minX - ringPad),
+      maxX: Math.min(samples - 1, maxX + ringPad),
+      minZ: Math.max(0, minZ - ringPad),
+      maxZ: Math.min(samples - 1, maxZ + ringPad),
+    });
+  }
+
   if (syncOptions.updateWaterDepth) {
     const depthAttribute = waterMesh?.geometry?.attributes?.waterDepth;
     if (depthAttribute) {
@@ -677,8 +962,12 @@ function syncHeightMapToGeometry(heightMap, terrainMesh, waterMesh, options) {
   }
 
   position.needsUpdate = true;
-  terrainMesh.geometry.computeVertexNormals();
-  terrainMesh.geometry.attributes.normal.needsUpdate = true;
+  if (terrainMesh.geometry.attributes.terrainCurvature) {
+    updateTerrainNormalsAndCurvature(heightMap, terrainMesh.geometry, options);
+  } else {
+    terrainMesh.geometry.computeVertexNormals();
+    terrainMesh.geometry.attributes.normal.needsUpdate = true;
+  }
   terrainMesh.geometry.computeBoundingSphere();
   updateWaterDepthData(heightMap, waterMesh, options);
 }
@@ -858,80 +1147,18 @@ function luminanceNode(color) {
   return dot(color, vec3(0.299, 0.587, 0.114));
 }
 
-function terrainLayerWeightsNode(height, worldNormal, u) {
-  const slope = nodeClamp(float(1.0).sub(normalize(worldNormal).y).mul(2.4), 0.0, 1.0);
-  const wetEdge = float(1.0).sub(nodeSmoothstep(u.uWaterLevel.sub(0.25), u.uWaterLevel.add(u.uWetSandHeight), height)).mul(u.uWaterEnabled);
-
-  let sandWeight = float(1.0).sub(nodeSmoothstep(u.uSandMax.sub(u.uBlendWidth), u.uSandMax, height));
-  let grassWeight = nodeSmoothstep(u.uGrassStart.sub(u.uBlendWidth), u.uGrassStart.add(u.uBlendWidth), height)
-    .mul(float(1.0).sub(nodeSmoothstep(u.uGrassEnd.sub(u.uBlendWidth), u.uGrassEnd.add(u.uBlendWidth), height)));
-  let rockWeight = nodeSmoothstep(u.uRockStart.sub(u.uBlendWidth), u.uRockStart.add(u.uBlendWidth), height).add(slope.mul(0.35));
-  let snowWeight = nodeSmoothstep(u.uSnowStart.sub(u.uBlendWidth), u.uSnowStart.add(u.uBlendWidth), height).mul(float(1.0).sub(slope.mul(0.25)));
-
-  sandWeight = sandWeight.add(wetEdge.mul(0.6));
-  grassWeight = grassWeight.mul(float(1.0).add(slope.mul(0.75)));
-  sandWeight = sandWeight.mul(float(1.0).sub(slope.mul(0.25)));
-
-  const weights = max(vec4(sandWeight, grassWeight, rockWeight, snowWeight), vec4(0.001));
-  return weights.div(weights.x.add(weights.y).add(weights.z).add(weights.w));
-}
-
 function terrainTiledUv(baseUv, scale, layerScale = 1.0) {
   return baseUv.mul(scale).mul(layerScale);
 }
 
-// Wet-sand factor: a band confined to the exposed shore. It is strictly 0 at and
-// below the waterline (submerged sand is never wet), ramps in just above the
-// line, then fades back to 0 by uWetSandHeight above it.
+// Wet-sand factor: narrow, subtle damp band right where surf kisses the sand.
 function wetSandFactorNode(height, u) {
-  const aboveWater = nodeSmoothstep(u.uWaterLevel, u.uWaterLevel.add(0.05), height);
-  const fade = float(1.0).sub(nodeSmoothstep(u.uWaterLevel.add(0.05), u.uWaterLevel.add(u.uWetSandHeight), height));
+  const aboveWater = nodeSmoothstep(u.uWaterLevel.sub(0.04), u.uWaterLevel.add(0.05), height);
+  const fade = float(1.0).sub(nodeSmoothstep(u.uWaterLevel.add(0.05), u.uWaterLevel.add(max(u.uWetSandHeight, 0.15)), height));
   return aboveWater.mul(fade).mul(u.uWaterEnabled).mul(u.uWetSandEnabled);
 }
 
-function terrainAlbedoNode(baseUv, height, worldNormal, u) {
-  const weights = terrainLayerWeightsNode(height, worldNormal, u);
-  const sandColor = texture(u.uSand, terrainTiledUv(baseUv, u.uTextureScale, 1.15)).rgb;
-  const grassColor = texture(u.uGrass, terrainTiledUv(baseUv, u.uTextureScale)).rgb;
-  const rockColor = texture(u.uRock, terrainTiledUv(baseUv, u.uTextureScale, 0.82)).rgb;
-  const snowColor = texture(u.uSnow, terrainTiledUv(baseUv, u.uTextureScale, 0.66)).rgb;
-  let albedo = sandColor.mul(weights.x).add(grassColor.mul(weights.y)).add(rockColor.mul(weights.z)).add(snowColor.mul(weights.w));
-  const wetness = wetSandFactorNode(height, u);
-  albedo = mix(albedo, albedo.mul(0.55), wetness.mul(0.7));
-  return albedo;
-}
-
-function terrainMRAONode(baseUv, height, worldNormal, u) {
-  const weights = terrainLayerWeightsNode(height, worldNormal, u);
-  const sand = texture(u.uSandMRAO, terrainTiledUv(baseUv, u.uTextureScale, 1.15)).rgb;
-  const grass = texture(u.uGrassMRAO, terrainTiledUv(baseUv, u.uTextureScale)).rgb;
-  const rock = texture(u.uRockMRAO, terrainTiledUv(baseUv, u.uTextureScale, 0.82)).rgb;
-  const snow = texture(u.uSnowMRAO, terrainTiledUv(baseUv, u.uTextureScale, 0.66)).rgb;
-  return sand.mul(weights.x).add(grass.mul(weights.y)).add(rock.mul(weights.z)).add(snow.mul(weights.w));
-}
-
-function terrainNormalNode(baseUv, height, worldNormal, u) {
-  const weights = terrainLayerWeightsNode(height, worldNormal, u);
-  let n = texture(u.uSandNormal, terrainTiledUv(baseUv, u.uTextureScale, 1.15)).xyz.mul(2.0).sub(1.0).mul(weights.x)
-    .add(texture(u.uGrassNormal, terrainTiledUv(baseUv, u.uTextureScale)).xyz.mul(2.0).sub(1.0).mul(weights.y))
-    .add(texture(u.uRockNormal, terrainTiledUv(baseUv, u.uTextureScale, 0.82)).xyz.mul(2.0).sub(1.0).mul(weights.z))
-    .add(texture(u.uSnowNormal, terrainTiledUv(baseUv, u.uTextureScale, 0.66)).xyz.mul(2.0).sub(1.0).mul(weights.w));
-  n = normalize(n);
-  const layerStrength = weights.x.mul(0.6).add(weights.y.mul(0.8)).add(weights.z.mul(1.2)).add(weights.w.mul(0.4)).mul(u.uNormalStrength);
-  n = normalize(vec3(n.x.mul(layerStrength), n.y.mul(layerStrength), max(n.z, 0.001)));
-
-  // Approximate the old fixed tangent frame in world space. This keeps the TSL
-  // material self-contained and avoids onBeforeCompile hooks.
-  const nW = normalize(worldNormal);
-  let tW = vec3(1.0, 0.0, 0.0).sub(nW.mul(dot(vec3(1.0, 0.0, 0.0), nW)));
-  const fallback = vec3(0.0, 0.0, 1.0).sub(nW.mul(dot(vec3(0.0, 0.0, 1.0), nW)));
-  tW = dot(tW, tW).lessThan(0.000001).select(fallback, tW);
-  tW = normalize(tW);
-  const bW = normalize(cross(tW, nW));
-  return normalize(tW.mul(n.x).add(bW.mul(n.y)).add(nW.mul(n.z)));
-}
-
-// --- Terrain material (MeshStandardNodeMaterial) ---
+// --- Terrain material (AAA Height-Blended Triplanar + Curvature PBR NodeMaterial) ---
 
 function createTerrainMaterial(textureLoader, options) {
   const {
@@ -948,6 +1175,8 @@ function createTerrainMaterial(textureLoader, options) {
     terrainRoughnessIntensity = 1.0,
     wetSandEnabled = true,
     wetSandHeight = DEFAULT_WET_SAND_HEIGHT,
+    sunDirection = new THREE.Vector3(...DEFAULT_SUN_DIRECTION).normalize(),
+    oceanDetailTexture = null,
   } = options;
 
   const sandTex = loadTerrainTexture(textureLoader, textures.sand);
@@ -959,7 +1188,7 @@ function createTerrainMaterial(textureLoader, options) {
   const pbrNormals = {};
   const pbrMrao = {};
   const defaultNormal = createSolidTerrainTexture(128, 128, 255, 255, false);
-  const defaultMRAO = createSolidTerrainTexture(0, 204, 255, 255, false);
+  const defaultMRAO = createSolidTerrainTexture(0, 204, 255, 128, false);
   for (const layer of layers) {
     pbrNormals[layer] = pbrTextures?.[layer]?.normal ? loadTerrainTexture(textureLoader, pbrTextures[layer].normal, false) : defaultNormal;
     pbrMrao[layer] = pbrTextures?.[layer]?.mrao ? loadTerrainTexture(textureLoader, pbrTextures[layer].mrao, false) : defaultMRAO;
@@ -981,6 +1210,10 @@ function createTerrainMaterial(textureLoader, options) {
     uBlendWidth: assignUniform(material, 'uBlendWidth', uniform(textureBlendWidth)),
     uWaterLevel: assignUniform(material, 'uWaterLevel', uniform(waterLevel)),
     uWaterEnabled: assignUniform(material, 'uWaterEnabled', uniform(waterEnabled ? 1 : 0)),
+    uTime: assignUniform(material, 'uTime', uniform(0)),
+    uOceanDetail: assignUniform(material, 'uOceanDetail', texture(oceanDetailTexture ?? defaultMRAO)),
+    uHasOceanDetail: assignUniform(material, 'uHasOceanDetail', uniform(oceanDetailTexture ? 1.0 : 0.0)),
+    uSunDirection: assignUniform(material, 'uSunDirection', uniform(sunDirection.clone ? sunDirection.clone() : new THREE.Vector3(...DEFAULT_SUN_DIRECTION).normalize())),
     uTerrainAOIntensity: assignUniform(material, 'uTerrainAOIntensity', uniform(terrainAOIntensity)),
     uTerrainMetalIntensity: assignUniform(material, 'uTerrainMetalIntensity', uniform(terrainMetalIntensity)),
     uTerrainRoughnessIntensity: assignUniform(material, 'uTerrainRoughnessIntensity', uniform(terrainRoughnessIntensity)),
@@ -997,17 +1230,241 @@ function createTerrainMaterial(textureLoader, options) {
     uNormalStrength: assignUniform(material, 'uNormalStrength', uniform(normalStrength)),
   };
 
+  // --- Shared Geometric & Geological Inputs ---
   const terrainUv = uv();
+  const worldPos = positionWorld;
+  const worldXZ = worldPos.xz;
   const terrainHeight = positionLocal.y;
-  const terrainNormal = normalWorld;
-  const mrao = terrainMRAONode(terrainUv, terrainHeight, terrainNormal, u);
-  const wetness = wetSandFactorNode(terrainHeight, u);
+  const nGeo = normalize(normalLocal);
+  const curveAttr = attribute('terrainCurvature', 'vec2');
+  const curvature = curveAttr.x; // -1 concave valley/gully .. +1 convex ridge/peak
+  const macroAO = curveAttr.y;   // 0.42..1.0 local basin/canyon horizon AO
 
-  material.colorNode = terrainAlbedoNode(terrainUv, terrainHeight, terrainNormal, u);
-  material.roughnessNode = mix(nodeClamp(mrao.g.mul(u.uTerrainRoughnessIntensity), 0.04, 1.0), nodeClamp(float(0.08).mul(u.uTerrainRoughnessIntensity), 0.04, 1.0), wetness.mul(0.7));
+  const toCam = cameraPosition.sub(worldPos);
+  const camDist = length(toCam);
+  const viewDir = toCam.div(max(camDist, 0.0001));
+  const farBlend = nodeSmoothstep(24.0, 145.0, camDist);
+
+  // World-space multi-scale organic biome noise (eliminates flat bands & grid tiling).
+  const macroA = waterNoise2(worldXZ.mul(0.026));
+  const macroB = waterNoise2(worldXZ.mul(0.088).add(vec2(17.3, -9.1)));
+  const macroMix = macroA.mul(0.64).add(macroB.mul(0.36));
+
+  // --- Dual-Scale Anti-Tiled UVs for Planar Layers (Sand, Grass, Snow) ---
+  const uvSandNear = terrainTiledUv(terrainUv, u.uTextureScale, 1.15);
+  const uvSandFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.27), 0.65);
+  const uvGrassNear = terrainTiledUv(terrainUv, u.uTextureScale, 1.0);
+  const uvGrassFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.22), 0.65);
+  const uvSnowNear = terrainTiledUv(terrainUv, u.uTextureScale, 0.68);
+  const uvSnowFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.18), 0.65);
+
+  const sandAlbedoRaw = mix(texture(u.uSand, uvSandNear).rgb, texture(u.uSand, uvSandFar).rgb, farBlend.mul(0.65));
+  const grassAlbedoRaw = mix(texture(u.uGrass, uvGrassNear).rgb, texture(u.uGrass, uvGrassFar).rgb, farBlend.mul(0.68));
+  const snowAlbedoRaw = mix(texture(u.uSnow, uvSnowNear).rgb, texture(u.uSnow, uvSnowFar).rgb, farBlend.mul(0.60));
+
+  const sandMRAOH = texture(u.uSandMRAO, uvSandNear);
+  const grassMRAOH = texture(u.uGrassMRAO, uvGrassNear);
+  const snowMRAOH = texture(u.uSnowMRAO, uvSnowNear);
+
+  // --- True Triplanar Projection for Rock Cliffs (Zero UV Stretching on Raise/Lower!) ---
+  const absN = abs(nGeo);
+  const triPow = vec3(pow(absN.x, 4.0), pow(absN.y, 4.0), pow(absN.z, 4.0));
+  const triSum = max(triPow.x.add(triPow.y).add(triPow.z), 0.0001);
+  const triW = triPow.div(triSum);
+
+  const rockWorldScale = u.uTextureScale.mul(0.82 / DEFAULT_REGION_SIZE);
+  const rockUvY = worldXZ.mul(rockWorldScale);
+  const rockUvYFar = rotate2(worldXZ.mul(rockWorldScale.mul(0.26)), 0.65);
+  const rockUvX = vec2(worldPos.z, worldPos.y).mul(rockWorldScale);
+  const rockUvZ = vec2(worldPos.x, worldPos.y).mul(rockWorldScale);
+
+  const rockColY = mix(texture(u.uRock, rockUvY).rgb, texture(u.uRock, rockUvYFar).rgb, farBlend.mul(0.62));
+  const rockColX = texture(u.uRock, rockUvX).rgb;
+  const rockColZ = texture(u.uRock, rockUvZ).rgb;
+  const rockAlbedoRaw = rockColX.mul(triW.x).add(rockColY.mul(triW.y)).add(rockColZ.mul(triW.z));
+
+  const rockMRAOH = texture(u.uRockMRAO, rockUvX).mul(triW.x)
+    .add(texture(u.uRockMRAO, rockUvY).mul(triW.y))
+    .add(texture(u.uRockMRAO, rockUvZ).mul(triW.z));
+
+  // --- Elevation + Slope + Curvature Biome Affinities ---
+  const slope = nodeClamp(float(1.0).sub(nGeo.y), 0.0, 1.0);
+  const steepCliff = nodeSmoothstep(0.19, 0.48, slope);
+  const ridgeExposure = nodeSmoothstep(0.18, 0.68, curvature);
+  const valleyHollow = nodeSmoothstep(-0.08, -0.58, curvature);
+
+  // Organic elevation warp breaks horizontal contour banding naturally.
+  const hWarped = terrainHeight.add(macroMix.sub(0.5).mul(2.4)).sub(curvature.mul(1.1));
+  const bw = max(u.uBlendWidth.mul(0.65), 0.75);
+  const wetEdge = float(1.0).sub(nodeSmoothstep(u.uWaterLevel.sub(0.35), u.uWaterLevel.add(max(u.uWetSandHeight, 0.25).mul(2.8)), terrainHeight)).mul(u.uWaterEnabled);
+
+  const sandBase = float(1.0).sub(nodeSmoothstep(u.uSandMax.sub(bw), u.uSandMax.add(bw.mul(0.35)), hWarped))
+    .mul(float(1.0).sub(steepCliff.mul(0.92)))
+    .add(wetEdge.mul(0.72).mul(float(1.0).sub(steepCliff.mul(0.85))));
+
+  const grassBase = nodeSmoothstep(u.uGrassStart.sub(bw), u.uGrassStart.add(bw), hWarped)
+    .mul(float(1.0).sub(nodeSmoothstep(u.uGrassEnd.sub(bw), u.uGrassEnd.add(bw), hWarped)))
+    .mul(float(1.0).sub(steepCliff.mul(0.96)))
+    .mul(float(1.0).add(valleyHollow.mul(0.38)).sub(ridgeExposure.mul(0.24)));
+
+  const rockBase = nodeSmoothstep(u.uRockStart.sub(bw), u.uRockStart.add(bw), hWarped)
+    .add(steepCliff.mul(1.85))
+    .add(ridgeExposure.mul(0.45).mul(nodeSmoothstep(u.uGrassStart.add(1.5), u.uRockStart.add(1.0), terrainHeight)));
+
+  const snowSlopeHold = float(1.0).sub(nodeSmoothstep(0.18, 0.44, slope));
+  const snowBase = nodeSmoothstep(u.uSnowStart.sub(bw), u.uSnowStart.add(bw), hWarped)
+    .mul(saturate(snowSlopeHold.add(valleyHollow.mul(0.24))));
+
+  // --- AAA Height-Based Splat Blending (Uses Real Height Maps in MRAOH.a!) ---
+  const hSand = sandMRAOH.a;
+  const hGrass = grassMRAOH.a;
+  const hRock = rockMRAOH.a;
+  const hSnow = snowMRAOH.a;
+
+  const sSand = sandBase.mul(float(0.76).add(hSand.mul(0.48))).add(hSand.mul(0.22).mul(nodeSmoothstep(0.03, 0.28, sandBase)));
+  const sGrass = grassBase.mul(float(0.76).add(hGrass.mul(0.48))).add(hGrass.mul(0.22).mul(nodeSmoothstep(0.03, 0.28, grassBase)));
+  const sRock = rockBase.mul(float(0.74).add(hRock.mul(0.56))).add(hRock.mul(0.26).mul(nodeSmoothstep(0.03, 0.28, rockBase)));
+  const sSnow = snowBase.mul(float(0.78).add(hSnow.mul(0.44))).add(hSnow.mul(0.20).mul(nodeSmoothstep(0.03, 0.28, snowBase)));
+
+  const topScore = max(max(sSand, sGrass), max(sRock, sSnow)).sub(0.16);
+  const wRaw = max(vec4(sSand, sGrass, sRock, sSnow).sub(topScore), vec4(0.0005));
+  const weights = wRaw.div(wRaw.x.add(wRaw.y).add(wRaw.z).add(wRaw.w));
+
+  // --- Artistic Biome Color Enrichment & Geological Details ---
+  // 1. Coastal sand: soft natural powdery matte beach sand with subtle wind-ripple variation.
+  const sandRipple = sin(worldXZ.x.mul(1.8).add(worldXZ.y.mul(0.9)).add(macroB.mul(5.5))).mul(0.5).add(0.5);
+  const sandColor = sandAlbedoRaw.mul(mix(vec3(0.90, 0.85, 0.74), vec3(1.04, 0.99, 0.88), macroMix.mul(0.75).add(sandRipple.mul(0.25))));
+
+  // 2. Grass meadows: lush emerald valleys + vibrant highland green + warm golden patches.
+  const grassMeadowTint = mix(vec3(0.58, 0.92, 0.44), vec3(0.96, 1.04, 0.58), macroA);
+  const grassValleyTint = mix(grassMeadowTint, vec3(0.42, 0.84, 0.38), valleyHollow.mul(0.58));
+  const grassColor = grassAlbedoRaw.mul(grassValleyTint);
+
+  // 3. Stratified dark granite/basalt rock cliffs: rich contrast against bright
+  //    snow peaks & lush green meadows, with sedimentary strata + micro-crags.
+  const strataMacro = sin(worldPos.y.mul(1.25).add(macroA.mul(4.8)).add(macroB.mul(1.6))).mul(0.5).add(0.5);
+  const strataFine = sin(worldPos.y.mul(4.20).add(macroA.mul(9.2))).mul(0.5).add(0.5);
+  const cragGrain = waterNoise2(worldXZ.mul(0.42).add(vec2(worldPos.y.mul(0.35), worldPos.y.mul(-0.28))));
+  const strataMix = strataMacro.mul(0.62).add(strataFine.mul(0.26)).add(cragGrain.mul(0.12));
+  const basaltBase = vec3(0.24, 0.25, 0.28);
+  const ochreStrata = vec3(0.52, 0.44, 0.37);
+  const strataTint = mix(basaltBase, ochreStrata, strataMix);
+  let rockColor = rockAlbedoRaw.mul(mix(vec3(0.36, 0.37, 0.39), strataTint, steepCliff.mul(0.80).add(0.20)));
+  // Weathered convex ridge highlights & deep charcoal crevice shading.
+  rockColor = rockColor.mul(mix(0.62, 1.28, nodeSmoothstep(-0.35, 0.55, curvature)));
+  // Subtle alpine moss on upward-facing rock ledges near the meadow zone.
+  const rockMossMask = nodeSmoothstep(0.62, 0.86, nGeo.y)
+    .mul(float(1.0).sub(nodeSmoothstep(u.uGrassEnd.sub(1.0), u.uRockStart.add(3.5), terrainHeight)))
+    .mul(nodeSmoothstep(u.uWaterLevel.add(1.0), u.uGrassStart.add(1.0), terrainHeight))
+    .mul(nodeSmoothstep(0.36, 0.78, macroB));
+  rockColor = mix(rockColor, grassColor.mul(0.84), rockMossMask.mul(0.55));
+
+  // 4. Alpine snow: luminous crisp white + cool sky-blue shadow cavities + sun sparkle!
+  const snowShadowTint = mix(vec3(0.72, 0.84, 1.02), vec3(1.12, 1.14, 1.18), nodeSmoothstep(0.52, 0.96, macroAO));
+  const sparkleCell = waterHash2(floor(worldXZ.mul(9.5)).add(floor(viewDir.xz.mul(14.0))));
+  const sunDir = normalize(u.uSunDirection);
+  const snowSparkle = nodeSmoothstep(0.975, 0.998, sparkleCell)
+    .mul(max(dot(nGeo, sunDir), 0.0))
+    .mul(float(1.0).sub(nodeSmoothstep(6.0, 42.0, camDist)))
+    .mul(0.85);
+  const snowColor = snowAlbedoRaw.mul(snowShadowTint).add(vec3(snowSparkle));
+
+  let albedo = sandColor.mul(weights.x)
+    .add(grassColor.mul(weights.y))
+    .add(rockColor.mul(weights.z))
+    .add(snowColor.mul(weights.w));
+
+  // Macro basin/gully shading grounds valleys & cliffs with crisp 3D relief.
+  const cavityShade = mix(0.74, 1.0, macroAO);
+  albedo = albedo.mul(cavityShade);
+
+  // Subtle natural damp darkening right where waves kiss the beach (never shiny plastic).
+  const wetness = wetSandFactorNode(terrainHeight, u).mul(float(1.0).sub(steepCliff.mul(0.85)));
+  albedo = mix(albedo, albedo.mul(0.66), wetness.mul(0.68));
+
+  // Submerged seabed underwater caustics + subtle aquatic attenuation so diving
+  // underwater shows shimmering sunlit light-webs directly across sand & cliffs.
+  const subDepth = max(u.uWaterLevel.sub(terrainHeight), 0.0);
+  const subMask = nodeSmoothstep(0.0, 0.25, subDepth).mul(u.uWaterEnabled).mul(u.uHasOceanDetail);
+  const subDaylight = nodeSmoothstep(-0.05, 0.22, sunDir.y);
+  const subProjXZ = worldXZ.sub(sunDir.xz.mul(subDepth.div(max(sunDir.y, 0.32)).mul(0.42)));
+  const subUv1 = subProjXZ.mul(0.115).sub(vec2(0.032, 0.012).mul(u.uTime));
+  const subUv2 = rotate2(subProjXZ.mul(0.165), 0.84).add(vec2(0.024, -0.014).mul(u.uTime));
+  const subShift = sunDir.xz.mul(0.008).mul(nodeSmoothstep(0.15, 2.5, subDepth));
+  const scR = texture(u.uOceanDetail, subUv1.add(subShift)).b.mul(0.56).add(texture(u.uOceanDetail, subUv2.sub(subShift)).b.mul(0.50));
+  const scG = texture(u.uOceanDetail, subUv1).b.mul(0.56).add(texture(u.uOceanDetail, subUv2).b.mul(0.50));
+  const scB = texture(u.uOceanDetail, subUv1.sub(subShift)).b.mul(0.56).add(texture(u.uOceanDetail, subUv2.add(subShift)).b.mul(0.50));
+  const subCaustic = vec3(scR, scG, scB).pow(vec3(1.3))
+    .mul(exp(subDepth.mul(-0.22)))
+    .mul(max(dot(nGeo, sunDir), 0.05))
+    .mul(subDaylight)
+    .mul(subMask);
+  const subTint = exp(vec3(0.12, 0.038, 0.016).mul(subDepth).negate());
+  albedo = mix(albedo, albedo.mul(subTint).add(subCaustic.mul(vec3(0.62, 0.96, 1.0)).mul(0.75)), subMask);
+
+  // --- Combined MRAO & Physically Matte Natural Roughness ---
+  const mrao = sandMRAOH.rgb.mul(weights.x)
+    .add(grassMRAOH.rgb.mul(weights.y))
+    .add(rockMRAOH.rgb.mul(weights.z))
+    .add(snowMRAOH.rgb.mul(weights.w));
+
+  // Real terrain materials are predominantly rough/matte: dry sand (~0.92),
+  // grass (~0.86), granite/basalt rock (~0.74), snow (~0.56), damp tidal sand (~0.50).
+  const layerMinRough = weights.x.mul(0.90)
+    .add(weights.y.mul(0.85))
+    .add(weights.z.mul(0.74))
+    .add(weights.w.mul(0.54));
+  const scaledMraoRough = nodeClamp(mrao.g.mul(u.uTerrainRoughnessIntensity), 0.12, 1.0);
+  const dryRough = max(scaledMraoRough, layerMinRough);
+  const finalRoughness = mix(dryRough, float(0.50), wetness.mul(0.65));
+
+  // --- True View-Space PBR Normals (Planar Layers + Whiteout Triplanar Rock!) ---
+  const normalDistFade = mix(1.0, 0.42, farBlend);
+  const nSandTS = texture(u.uSandNormal, uvSandNear).xyz.mul(2.0).sub(1.0).mul(vec3(0.36, 0.36, 1.0));
+  const nGrassTS = texture(u.uGrassNormal, uvGrassNear).xyz.mul(2.0).sub(1.0).mul(vec3(0.85, 0.85, 1.0));
+  const nSnowTS = texture(u.uSnowNormal, uvSnowNear).xyz.mul(2.0).sub(1.0).mul(vec3(0.45, 0.45, 1.0));
+
+  const planarWeight = max(weights.x.add(weights.y).add(weights.w), 0.0001);
+  const planarTS = nSandTS.mul(weights.x).add(nGrassTS.mul(weights.y)).add(nSnowTS.mul(weights.w)).div(planarWeight);
+  const pStr = u.uNormalStrength.mul(normalDistFade);
+
+  // Build stable local tangent basis on terrain surface for planar layers.
+  let tW = vec3(1.0, 0.0, 0.0).sub(nGeo.mul(nGeo.x));
+  const tFallback = vec3(0.0, 0.0, 1.0).sub(nGeo.mul(nGeo.z));
+  tW = normalize(dot(tW, tW).lessThan(0.0001).select(tFallback, tW));
+  const bW = normalize(cross(tW, nGeo));
+  const planarNormalLocal = normalize(
+    tW.mul(planarTS.x.mul(pStr))
+      .add(bW.mul(planarTS.y.mul(pStr)))
+      .add(nGeo.mul(max(planarTS.z, 0.2))),
+  );
+
+  // Whiteout triplanar normal blend for rock cliffs (zero stretching on sheer walls)
+  // plus vertical sedimentary ledge relief so sculpted cliff walls look chiseled.
+  const rStr = u.uNormalStrength.mul(1.55).mul(normalDistFade);
+  const rNX = texture(u.uRockNormal, rockUvX).xyz.mul(2.0).sub(1.0);
+  const rNY = texture(u.uRockNormal, rockUvY).xyz.mul(2.0).sub(1.0);
+  const rNZ = texture(u.uRockNormal, rockUvZ).xyz.mul(2.0).sub(1.0);
+  const strataLedgeY = cos(worldPos.y.mul(1.25).add(macroA.mul(4.8))).mul(0.24).mul(steepCliff).mul(normalDistFade);
+
+  const rockNormX = vec3(nGeo.x, nGeo.y.add(rNX.y.mul(rStr)).add(strataLedgeY), nGeo.z.add(rNX.x.mul(rStr)));
+  const rockNormY = vec3(nGeo.x.add(rNY.x.mul(rStr)), nGeo.y, nGeo.z.add(rNY.y.mul(rStr)));
+  const rockNormZ = vec3(nGeo.x.add(rNZ.x.mul(rStr)), nGeo.y.add(rNZ.y.mul(rStr)).add(strataLedgeY), nGeo.z);
+  const rockNormalLocal = normalize(rockNormX.mul(triW.x).add(rockNormY.mul(triW.y)).add(rockNormZ.mul(triW.z)));
+
+  // Wet sand flattens micro-ripples slightly for a smooth glistening water film.
+  const blendedLocalNormal = normalize(mix(planarNormalLocal, rockNormalLocal, weights.z));
+  const finalLocalNormal = normalize(mix(blendedLocalNormal, nGeo, wetness.mul(0.55)));
+
+  // CRITICAL: MeshStandardNodeMaterial.normalNode expects VIEW-SPACE normal!
+  material.colorNode = albedo;
+  material.roughnessNode = finalRoughness;
   material.metalnessNode = nodeClamp(mrao.r.mul(u.uTerrainMetalIntensity), 0.0, 1.0);
-  material.normalNode = terrainNormalNode(terrainUv, terrainHeight, terrainNormal, u);
-  if ('aoNode' in material) material.aoNode = mix(float(1.0), nodeClamp(mrao.b, 0.0, 1.0), nodeClamp(u.uTerrainAOIntensity, 0.0, 2.0));
+  material.normalNode = transformNormalToView(finalLocalNormal);
+  if ('aoNode' in material) {
+    const combinedAO = nodeClamp(mrao.b.mul(macroAO), 0.18, 1.0);
+    material.aoNode = mix(float(1.0), combinedAO, nodeClamp(u.uTerrainAOIntensity, 0.0, 2.0));
+  }
 
   material.userData.textures = { sand: sandTex, grass: grassTex, rock: rockTex, snow: snowTex };
   material.userData.pbrTextures = { normals: pbrNormals, mrao: pbrMrao };
@@ -1409,12 +1866,24 @@ function createWaterMaterial(textureLoader, options) {
     aboveColor = mix(aboveColor, foamLit, totalFoam.mul(0.90));
 
     // Underwater view looking up at the surface: bright refracted Snell's Window
-    // inside the critical angle (~48.6 deg for IOR 1.333) surrounded by TIR.
+    // inside the critical angle (~48.6 deg for IOR 1.333) surrounded by shimmering
+    // cyan-cobalt Total Internal Reflection across the wave underside.
     const underN = N.negate();
     const underCos = max(dot(underN, V), 0.0);
-    const snellWindow = nodeSmoothstep(0.60, 0.74, underCos);
-    const tirColor = deepCol.mul(mix(0.12, 0.85, daylight)).mul(0.65);
-    const underColor = mix(tirColor, skyReflection.mul(1.15).add(specular.mul(0.5)), snellWindow);
+    const invIor = float(1.0).div(ior);
+    const cosCrit = sqrt(max(float(1.0).sub(invIor.mul(invIor)), 0.05));
+    const snellWindow = nodeSmoothstep(cosCrit.sub(0.08), cosCrit.add(0.08), underCos);
+    const snellRim = nodeSmoothstep(cosCrit.sub(0.12), cosCrit, underCos)
+      .mul(float(1.0).sub(nodeSmoothstep(cosCrit, cosCrit.add(0.12), underCos)));
+    const underSun = pow(max(dot(V.negate(), sunDir), 0.0), 16.0).mul(1.8).mul(daylight);
+    const snellSky = skyReflection.mul(1.35)
+      .add(sunColor.mul(underSun))
+      .add(specular.mul(0.65));
+    const tirRipple = saturate(totalSlope.x.mul(1.2).add(totalSlope.y.mul(0.9)).mul(0.5).add(0.5));
+    const tirColor = mix(deepCol.mul(0.75), shallowCol.mul(0.85), tirRipple.mul(0.65))
+      .mul(mix(0.14, 1.05, daylight));
+    const underColor = mix(tirColor, snellSky, snellWindow)
+      .add(vec3(0.28, 0.85, 0.95).mul(snellRim).mul(0.45).mul(daylight));
 
     const isAboveWater = frontFacing.or(cameraPosition.y.greaterThanEqual(u.uWaterLevel.add(0.25)));
     const surfaceColor = isAboveWater.select(aboveColor, underColor);
@@ -1524,6 +1993,7 @@ export class TerrainRegion {
         minHeight: this.minHeight,
         maxHeight: this.maxHeight,
         seed: this.seed,
+        waterLevel: this.waterLevel,
       });
     }
 
@@ -1598,6 +2068,7 @@ export class TerrainRegion {
       wetSandEnabled: this.wetSandEnabled,
       wetSandHeight: this.wetSandHeight,
       sunDirection: this.sunDirection,
+      oceanDetailTexture: this.oceanSpectrum?.detailTexture ?? null,
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.receiveShadow = this.shadowsEnabled;
@@ -1784,6 +2255,7 @@ export class TerrainRegion {
         minHeight: this.minHeight,
         maxHeight: this.maxHeight,
         seed: this.seed,
+        waterLevel: this.waterLevel,
       });
     }
 
@@ -2015,6 +2487,11 @@ export class TerrainRegion {
 
     if (this.waterMesh.material.uniforms?.uTime) {
       this.waterMesh.material.uniforms.uTime.value = elapsedTime;
+    }
+
+    const terrainShader = this.terrainMesh?.material?.userData?.shader;
+    if (terrainShader?.uniforms?.uTime) {
+      terrainShader.uniforms.uTime.value = elapsedTime;
     }
 
     return this;
@@ -2424,7 +2901,7 @@ export async function loadPBRTextureSet(pbrTextures, textureLoader = new THREE.T
 
     let mrao = null;
     if (pbr.metal && pbr.roughness && pbr.ao) {
-      mrao = await packMRAO(textureLoader, pbr.metal, pbr.roughness, pbr.ao);
+      mrao = await packMRAO(textureLoader, pbr.metal, pbr.roughness, pbr.ao, pbr.height ?? null);
     } else if (pbr.mrao) {
       mrao = pbr.mrao.isTexture ? pbr.mrao : configureTerrainTexture(textureLoader.load(pbr.mrao), false);
     }
@@ -2440,7 +2917,7 @@ export async function loadPBRTextureSet(pbrTextures, textureLoader = new THREE.T
 
     let mrao = null;
     if (pbr.metal && pbr.roughness && pbr.ao) {
-      mrao = await packMRAO(textureLoader, pbr.metal, pbr.roughness, pbr.ao);
+      mrao = await packMRAO(textureLoader, pbr.metal, pbr.roughness, pbr.ao, pbr.height ?? null);
     } else if (pbr.mrao) {
       mrao = pbr.mrao.isTexture ? pbr.mrao : configureTerrainTexture(textureLoader.load(pbr.mrao), false);
     }

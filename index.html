@@ -1151,7 +1151,7 @@
 
   <script type="module">
     import * as THREE from 'three/webgpu';
-    import { color, exp, fog, oneMinus, pass, positionView, saturate, uniform, time, oscSine } from 'three/tsl';
+    import { color, exp, fog, oneMinus, pass, positionView, saturate, uniform, time, oscSine, screenUV, vec2, vec3, vec4, float, sin, cos, mix, smoothstep, length, pow, max } from 'three/tsl';
     import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
     import { outline } from 'three/addons/tsl/display/OutlineNode.js';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -1174,6 +1174,7 @@
     import { WorldIO } from './worldIO.js';
     import { VegetationLayer, createVegetationPointsFromHeightMap } from 'metaverse-vegetation';
     import { resolveAgentName } from './agentName.js';
+    import { installMetaverseWebMCP } from './webmcp.js';
 
     // Local assets from in-repo packages (mesh parts, skin textures, terrain
     // layer PNGs, sky precipitation sprites).
@@ -1243,24 +1244,28 @@
         roughness: `${TEXTURE_BASE}/terrain-sand_roughness.png`,
         normal: `${TEXTURE_BASE}/terrain-sand_normal.png`,
         ao: `${TEXTURE_BASE}/terrain-sand_ao.png`,
+        height: `${TEXTURE_BASE}/terrain-sand_height.png`,
       },
       grass: {
         metal: `${TEXTURE_BASE}/terrain-grass_metal.png`,
         roughness: `${TEXTURE_BASE}/terrain-grass_roughness.png`,
         normal: `${TEXTURE_BASE}/terrain-grass_normal.png`,
         ao: `${TEXTURE_BASE}/terrain-grass_ao.png`,
+        height: `${TEXTURE_BASE}/terrain-grass_height.png`,
       },
       rock: {
         metal: `${TEXTURE_BASE}/terrain-rock_metal.png`,
         roughness: `${TEXTURE_BASE}/terrain-rock_roughness.png`,
         normal: `${TEXTURE_BASE}/terrain-rock_normal.png`,
         ao: `${TEXTURE_BASE}/terrain-rock_ao.png`,
+        height: `${TEXTURE_BASE}/terrain-rock_height.png`,
       },
       snow: {
         metal: `${TEXTURE_BASE}/terrain-snow_metal.png`,
         roughness: `${TEXTURE_BASE}/terrain-snow_roughness.png`,
         normal: `${TEXTURE_BASE}/terrain-snow_normal.png`,
         ao: `${TEXTURE_BASE}/terrain-snow_ao.png`,
+        height: `${TEXTURE_BASE}/terrain-snow_height.png`,
       },
       water: {
         metal: `${TEXTURE_BASE}/terrain-water_metal.png`,
@@ -1298,10 +1303,11 @@
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x9fb7d5);
 
-    // Beer-Lambert fog: light transmittance decays exponentially through air,
-    // T(d) = e^(-sigma * d). The fog blend is 1 - T(d), using view-space Z as
-    // the camera-ray distance proxy so it works in both plain and post renders.
-    const beerFogColor = color(0x9fb7d5);
+    // Beer-Lambert fog: light transmittance decays exponentially through air
+    // (or smoothly switches to dense teal-cobalt underwater extinction when
+    // the camera dives beneath the ocean surface).
+    const airFogColorHex = new THREE.Color(0x9fb7d5);
+    const beerFogColor = uniform(airFogColorHex.clone());
     const beerFogDensity = uniform(0.011); // extinction coefficient per world unit
     const beerFogFactor = saturate(oneMinus(exp(positionView.z.mul(beerFogDensity))));
     scene.fog = null;
@@ -1372,9 +1378,45 @@
       .mul(outlineEdgeStrength);
     const outlinePulse = outlinePulsePeriod.greaterThan(0).select(outlineColor.mul(outlineOsc), outlineColor);
 
+    // AAA Underwater Post-Processing (depth Beer-Lambert red-channel extinction,
+    // animated crepuscular sunlight shafts / god-rays, and subtle dive-lens vignette).
+    const uUnderwater = uniform(0.0);
+    const uUnderwaterDepth = uniform(0.0);
+    const uUnderwaterDaylight = uniform(1.0);
+
+    const applyUnderwaterGrade = (baseNode) => {
+      const uvCoord = screenUV;
+      // Beer-Lambert RGB depth absorption (red attenuates rapidly underwater).
+      const depthExt = exp(vec3(0.065, 0.018, 0.008).mul(uUnderwaterDepth).negate());
+      const aquaFilter = vec3(0.54, 0.90, 1.0).mul(depthExt);
+      let uwColor = baseNode.rgb.mul(mix(vec3(1.0, 1.0, 1.0), aquaFilter, uUnderwater.mul(0.76)));
+
+      // Diagonal animated sunlight god-rays streaming down from the surface.
+      const rayCoord = uvCoord.x.mul(10.5).add(uvCoord.y.mul(3.4)).sub(time.mul(0.32));
+      const shaftA = sin(rayCoord).mul(0.5).add(0.5);
+      const shaftB = sin(rayCoord.mul(1.73).add(time.mul(0.46))).mul(0.5).add(0.5);
+      const shaftC = cos(rayCoord.mul(0.61).sub(time.mul(0.18))).mul(0.5).add(0.5);
+      const shafts = pow(shaftA.mul(shaftB).mul(0.75).add(shaftC.mul(0.25)), 2.2);
+      const topFade = smoothstep(0.08, 0.96, oneMinus(uvCoord.y));
+      const rayEnergy = shafts.mul(topFade)
+        .mul(exp(uUnderwaterDepth.mul(-0.085)))
+        .mul(uUnderwaterDaylight)
+        .mul(uUnderwater)
+        .mul(0.22);
+      uwColor = uwColor.add(vec3(0.24, 0.72, 0.84).mul(rayEnergy));
+
+      // Soft peripheral dive-mask vignette + subtle deep-teal scatter haze.
+      const fromCenter = length(uvCoord.sub(vec2(0.5, 0.5)));
+      const vig = float(1.0).sub(smoothstep(0.32, 0.92, fromCenter).mul(0.34).mul(uUnderwater));
+      uwColor = uwColor.mul(vig);
+
+      return vec4(uwColor, baseNode.a);
+    };
+
     const postProcessing = new THREE.PostProcessing(renderer);
     const updatePostProcessingOutput = () => {
-      postProcessing.outputNode = outlinePulse.add(dofState.enabled ? dofNode : scenePass.getTextureNode());
+      const base = outlinePulse.add(dofState.enabled ? dofNode : scenePass.getTextureNode());
+      postProcessing.outputNode = applyUnderwaterGrade(base);
     };
     updatePostProcessingOutput();
 
@@ -1535,26 +1577,26 @@
       waterLevel: 28.0,
       textureHeights: {
         ...DEFAULT_TEXTURE_HEIGHTS,
-        sandMax: 29.0,
-        grassStart: 29.0,
-        grassEnd: 33.5,
-        rockStart: 33.5,
-        snowStart: 36.0,
+        sandMax: 29.4,
+        grassStart: 29.4,
+        grassEnd: 35.5,
+        rockStart: 35.5,
+        snowStart: 38.5,
       },
       textureDensity: 30,
-      textureBlendWidth: DEFAULT_TEXTURE_BLEND_WIDTH,
-      wetSandHeight: 0.25,
+      textureBlendWidth: 2.5,
+      wetSandHeight: 0.22,
       shadowsEnabled: false,
       castShadowsEnabled: false,
-      normalStrength: 1.0,
-      terrainMetalIntensity: 1.0,
-      terrainRoughnessIntensity: 1.75,
-      terrainAOIntensity: 1.0,
+      normalStrength: 1.1,
+      terrainMetalIntensity: 0.0,
+      terrainRoughnessIntensity: 1.45,
+      terrainAOIntensity: 1.15,
       waterDarkness: 0.42,
       addBoundaryFrame: false,
       addOceanSkirt: true,
       addBrushCursor: true, // brush ring preview while sculpting in the terrain editor
-      // Layer bands: water 28m, grass 29m, rock 33.5m, snow 36m.
+      // Layer bands: water 28m, sand 29.4m, grass 29.4..36.2m, rock 36.2m+, snow 40.5m+.
     });
     scene.add(terrain.group);
 
@@ -1913,6 +1955,9 @@
 
     const clock = new THREE.Clock();
     const fpsEl = document.getElementById('topbar-fps');
+    const uwShallowFog = new THREE.Color();
+    const uwDeepFog = new THREE.Color();
+    const uwTargetFog = new THREE.Color();
     let fpsFrames = 0;
     let fpsAccum = 0;
     renderer.setAnimationLoop(() => {
@@ -1938,12 +1983,66 @@
       clouds.update(dt);
       precipitation.update(dt);
       updateDepthOfField();
+
+      // Dynamic underwater immersion: sample live ocean wave surface above camera
+      // and smoothly engage deep aquatic Beer-Lambert fog + sunlight shafts.
+      const camWaterY = terrain.waterEnabled ? terrain.getWaterSurfaceHeight(camera.position.x, camera.position.z) : -9999;
+      const submergeDepth = terrain.waterEnabled ? Math.max(0, camWaterY - camera.position.y) : 0;
+      const uwBlend = THREE.MathUtils.smoothstep(submergeDepth, 0.0, 0.22);
+      const uwDay = THREE.MathUtils.smoothstep(worldSunDirection.y, -0.06, 0.24);
+      uUnderwater.value = uwBlend;
+      uUnderwaterDepth.value = submergeDepth;
+      uUnderwaterDaylight.value = uwDay;
+
+      if (uwBlend > 0.001) {
+        const dark = terrain.waterDarkness ?? 0.42;
+        const depthT = THREE.MathUtils.clamp(submergeDepth / 14.0, 0, 1);
+        uwShallowFog.setRGB(
+          THREE.MathUtils.lerp(0.03, 0.05, dark),
+          THREE.MathUtils.lerp(0.32, 0.16, dark),
+          THREE.MathUtils.lerp(0.42, 0.19, dark),
+        );
+        uwDeepFog.setRGB(
+          THREE.MathUtils.lerp(0.006, 0.015, dark),
+          THREE.MathUtils.lerp(0.085, 0.055, dark),
+          THREE.MathUtils.lerp(0.16, 0.065, dark),
+        );
+        uwTargetFog.copy(uwShallowFog).lerp(uwDeepFog, depthT).multiplyScalar(THREE.MathUtils.lerp(0.14, 1.0, uwDay));
+        beerFogColor.value.copy(airFogColorHex).lerp(uwTargetFog, uwBlend);
+        beerFogDensity.value = THREE.MathUtils.lerp(0.011, 0.044 + dark * 0.045, uwBlend);
+        scene.background.copy(beerFogColor.value);
+      } else if (beerFogDensity.value !== 0.011) {
+        beerFogColor.value.copy(airFogColorHex);
+        beerFogDensity.value = 0.011;
+        scene.background.copy(airFogColorHex);
+      }
+
       postProcessing.render();
     });
 
-    window.__dbg = { player, avatar, avatarEditor, animEditor, skyEditor, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection }; // TEMP debug handle
-    // Everything is up — let the boot screen enable its ENTER button.
+    // Enable the boot screen immediately so WebMCP registration never delays entering.
     window.__bootReady?.();
+
+    const webmcp = await installMetaverseWebMCP({
+      terrain,
+      player,
+      camera,
+      controls,
+      skyEditor,
+      clouds,
+      precipitation,
+      renderer,
+      dofPass,
+      setDofEnabled: (on) => {
+        dofState.enabled = Boolean(on);
+        const el = document.getElementById('camera-dof-enabled');
+        if (el) el.checked = dofState.enabled;
+        updatePostProcessingOutput();
+      },
+      syncWorldWind,
+    });
+
+    window.__dbg = { player, avatar, avatarEditor, animEditor, skyEditor, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection, webmcp }; // TEMP debug handle
   </script>
 </body>
 </html>

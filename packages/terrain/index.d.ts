@@ -39,7 +39,9 @@ export interface PBRTextureSet {
   normal?: string | THREE.Texture | null;
   /** Ambient occlusion (packed into MRAO `.b`). */
   ao?: string | THREE.Texture | null;
-  /** Pre-packed MRAO texture (metal, roughness, AO in RGB). Skips runtime packing. */
+  /** Height / displacement map (packed into MRAO `.a` for height-based splat blending). */
+  height?: string | THREE.Texture | null;
+  /** Pre-packed MRAO texture (metal, roughness, AO, optional height in RGBA). Skips runtime packing. */
   mrao?: string | THREE.Texture | null;
 }
 

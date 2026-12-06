@@ -26,7 +26,7 @@ const LAYER_ORDER = ['water', 'grass', 'rock', 'snow'];
 const LAYER_GAP = 1;
 // Layer-height slider range — matches metaverse-terrain example/editor (not full min/max height).
 const LAYER_SLIDER_MIN = 0;
-const LAYER_SLIDER_MAX = 40;
+const LAYER_SLIDER_MAX = 48;
 
 export class TerrainEditor {
   constructor({ renderer, camera, controls, terrain, player }) {
