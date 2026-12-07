@@ -405,13 +405,13 @@ function createSkyVolumeCloudMaterial(color, opacity, coverage, darkness, detail
     const sigmaScale = float(0.095).mul(mix(float(0.85), float(1.25), u.uOpacity));
     const lightSpan = u.uThickness.mul(0.56);
 
-    // --- 1. Volumetric Cumulus Raymarch (True Surface-Backtrack Skipping!) ---
+    // --- 1. Volumetric Cumulus Raymarch (Branch-Free Continuous Adaptive Stepping!) ---
     If(marchLen.greaterThan(0.5), () => {
-      // Tight base step + gentle geometric growth eliminates visible slice layers!
-      const baseStep = nodeClamp(marchLen.div(float(CLOUD_MAX_STEPS * 1.05)), float(1.6), float(7.5));
+      // Smooth, continuous step progression eliminates BOTH terrace slicing AND
+      // thin-silhouette speckle divergence across adjacent pixels!
+      const baseStep = nodeClamp(marchLen.div(float(CLOUD_MAX_STEPS * 1.02)), float(1.75), float(8.0));
       const curStep = baseStep.toVar();
       const t = tStart.add(baseStep.mul(jitter)).toVar();
-      const emptyCount = float(4.0).toVar();
 
       Loop({ start: int(0), end: int(CLOUD_MAX_STEPS), type: 'int', name: 'i' }, () => {
         If(t.greaterThan(tEnd).or(transmittance.lessThan(0.012)), () => { Break(); });
@@ -419,76 +419,67 @@ function createSkyVolumeCloudMaterial(color, opacity, coverage, darkness, detail
         const p = cam.add(viewDir.mul(t));
         const baseInfo = sampleCloudBase(u, p, camXZ, shapeTex, weatherTex);
 
-        // Adaptive empty-space skipping WITH hysteresis + surface backtrack:
-        // stays in fine-step mode for 3 steps after exiting a cloud so thin
-        // silhouettes NEVER oscillate or speckle!
+        // Continuous adaptive stride: 1.55x in empty air, smoothly tightening to
+        // 1.0x as density rises — zero divergent backtrack jumps or silhouette speckles!
+        const strideMul = mix(float(1.55), float(1.0), nodeSmoothstep(0.0, 0.06, baseInfo.baseDensity));
+        const stepDist = curStep.mul(strideMul);
+
         If(baseInfo.baseDensity.greaterThan(0.002), () => {
-          If(emptyCount.greaterThan(2.5), () => {
-            emptyCount.assign(0.0);
-            t.assign(max(tStart, t.sub(curStep.mul(0.85))));
-          }).Else(() => {
-            emptyCount.assign(0.0);
-            const fineD = sampleCloudFine(u, baseInfo, t, detailTex);
-            // Smooth near-camera immersion fade (0.5m..8.5m) + far horizon edge fade.
-            const nearFade = nodeSmoothstep(0.5, 8.5, t);
-            const farFade = oneMinus(nodeSmoothstep(maxDist.mul(0.56), maxDist.mul(0.98), t));
-            const d = fineD.mul(nearFade).mul(farFade);
+          const fineD = sampleCloudFine(u, baseInfo, t, detailTex);
+          // Smooth near-camera immersion fade (0.5m..8.5m) + far horizon edge fade.
+          const nearFade = nodeSmoothstep(0.5, 8.5, t);
+          const farFade = oneMinus(nodeSmoothstep(maxDist.mul(0.56), maxDist.mul(0.98), t));
+          const d = fineD.mul(nearFade).mul(farFade);
 
-            If(d.greaterThan(0.002), () => {
-              // 4-tap deterministic cone-spread light march (NO screen-space light jitter -> ZERO diagonal pinstripes!).
-              const s1 = lightSpan.mul(0.07);
-              const s2 = lightSpan.mul(0.19);
-              const s3 = lightSpan.mul(0.44);
-              const s4 = lightSpan.mul(0.94);
+          If(d.greaterThan(0.002), () => {
+            // 4-tap deterministic cone-spread light march (zero diagonal pinstripes!).
+            const s1 = lightSpan.mul(0.07);
+            const s2 = lightSpan.mul(0.19);
+            const s3 = lightSpan.mul(0.44);
+            const s4 = lightSpan.mul(0.94);
 
-              const l1 = sampleCloudLightTap(u, p.add(lightDir.mul(s1)).add(lRight.mul(s1.mul(0.16))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
-              const l2 = sampleCloudLightTap(u, p.add(lightDir.mul(s2)).add(lOrtho.mul(s2.mul(0.20))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
-              const l3 = sampleCloudLightTap(u, p.add(lightDir.mul(s3)).sub(lRight.mul(s3.mul(0.24))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
-              const l4 = sampleCloudLightTap(u, p.add(lightDir.mul(s4)).sub(lOrtho.mul(s4.mul(0.26))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+            const l1 = sampleCloudLightTap(u, p.add(lightDir.mul(s1)).add(lRight.mul(s1.mul(0.16))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+            const l2 = sampleCloudLightTap(u, p.add(lightDir.mul(s2)).add(lOrtho.mul(s2.mul(0.20))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+            const l3 = sampleCloudLightTap(u, p.add(lightDir.mul(s3)).sub(lRight.mul(s3.mul(0.24))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+            const l4 = sampleCloudLightTap(u, p.add(lightDir.mul(s4)).sub(lOrtho.mul(s4.mul(0.26))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
 
-              const optDepth = l1.mul(0.30).add(l2.mul(0.58)).add(l3.mul(0.96)).add(l4.mul(1.42))
-                .mul(float(2.15).add(u.uDarkness.mul(1.65)));
+            const optDepth = l1.mul(0.30).add(l2.mul(0.58)).add(l3.mul(0.96)).add(l4.mul(1.42))
+              .mul(float(2.15).add(u.uDarkness.mul(1.65)));
 
-              // Oz/Wrenninge 3-octave energy-conserving multiple scattering!
-              const ms0 = exp(optDepth.negate()).mul(ph0);
-              const ms1 = exp(optDepth.mul(-0.42)).mul(ph1).mul(0.56);
-              const ms2 = exp(optDepth.mul(-0.14)).mul(ph2).mul(0.34);
-              const multiScatter = ms0.add(ms1).add(ms2);
+            // Oz/Wrenninge 3-octave energy-conserving multiple scattering!
+            const ms0 = exp(optDepth.negate()).mul(ph0);
+            const ms1 = exp(optDepth.mul(-0.42)).mul(ph1).mul(0.56);
+            const ms2 = exp(optDepth.mul(-0.14)).mul(ph2).mul(0.34);
+            const multiScatter = ms0.add(ms1).add(ms2);
 
-              // Beer-Powder sugar effect: crisp luminous cauliflower rims + velvety sculpted folds!
-              const powder = float(1.0).sub(exp(d.mul(-7.2)).mul(0.55));
-              const powderMod = mix(float(1.0), powder, mix(0.68, 0.16, forwardMask));
+            // Beer-Powder sugar effect: crisp luminous cauliflower rims + velvety sculpted folds!
+            const powder = float(1.0).sub(exp(d.mul(-7.2)).mul(0.55));
+            const powderMod = mix(float(1.0), powder, mix(0.68, 0.16, forwardMask));
 
-              // Vertical self-shadowing: sunlit cumulus crowns blaze brightly while dense bases stay cool & sculpted.
-              const heightLight = mix(0.46, 1.24, pow(baseInfo.h, 0.62));
-              const directTerm = u.uLightColor.mul(multiScatter).mul(powderMod).mul(heightLight);
+            // Vertical self-shadowing: sunlit cumulus crowns blaze brightly while dense bases stay cool & sculpted.
+            const heightLight = mix(0.46, 1.24, pow(baseInfo.h, 0.62));
+            const directTerm = u.uLightColor.mul(multiScatter).mul(powderMod).mul(heightLight);
 
-              // Physical sky-dome & coastal ground-bounce ambient with Nubis interior AO.
-              const interiorAO = oneMinus(nodeClamp(baseInfo.baseDensity.mul(0.52), 0.0, 0.52));
-              const ambientCol = mix(u.uSkyBotColor, u.uSkyTopColor, pow(baseInfo.h, 0.60));
-              const ambientTerm = ambientCol.mul(interiorAO).mul(mix(0.48, 0.96, baseInfo.h));
+            // Physical sky-dome & coastal ground-bounce ambient with Nubis interior AO.
+            const interiorAO = oneMinus(nodeClamp(baseInfo.baseDensity.mul(0.52), 0.0, 0.52));
+            const ambientCol = mix(u.uSkyBotColor, u.uSkyTopColor, pow(baseInfo.h, 0.60));
+            const ambientTerm = ambientCol.mul(interiorAO).mul(mix(0.48, 0.96, baseInfo.h));
 
-              const stepRadiance = u.uColor.mul(directTerm.add(ambientTerm));
+            const stepRadiance = u.uColor.mul(directTerm.add(ambientTerm));
 
-              // Exact Hillaire analytical step integration: energy-conserving & zero step-popping!
-              const sigma = d.mul(sigmaScale);
-              const stepT = exp(sigma.mul(curStep).negate());
-              const stepContrib = transmittance.mul(oneMinus(stepT));
-              lightEnergy.addAssign(stepRadiance.mul(stepContrib));
-              weightedDist.addAssign(t.mul(stepContrib));
-              weightSum.addAssign(stepContrib);
-              transmittance.mulAssign(stepT);
-            });
-
-            t.addAssign(curStep);
-            curStep.mulAssign(1.018);
+            // Exact Hillaire analytical step integration: energy-conserving & zero step-popping!
+            const sigma = d.mul(sigmaScale);
+            const stepT = exp(sigma.mul(stepDist).negate());
+            const stepContrib = transmittance.mul(oneMinus(stepT));
+            lightEnergy.addAssign(stepRadiance.mul(stepContrib));
+            weightedDist.addAssign(t.mul(stepContrib));
+            weightSum.addAssign(stepContrib);
+            transmittance.mulAssign(stepT);
           });
-        }).Else(() => {
-          emptyCount.addAssign(1.0);
-          const strideMul = emptyCount.greaterThan(2.5).select(float(1.85), float(1.0));
-          t.addAssign(curStep.mul(strideMul));
-          curStep.mulAssign(1.022);
         });
+
+        t.addAssign(stepDist);
+        curStep.mulAssign(1.020);
       });
     });
 

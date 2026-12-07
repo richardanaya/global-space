@@ -852,7 +852,7 @@ export class VegetationLayer {
       geometry.setAttribute('aInstanceOrigin', originAttr);
 
       const cullRange = kind.cullRange ?? [100, 150];
-      const isDoubleSided = kind.category !== 'shrub' && kind.category !== 'tree';
+      const isDoubleSided = kind.category !== 'tree';
       const material = createBotanicalMaterial({
         uniforms: this._uniforms,
         originAttr,

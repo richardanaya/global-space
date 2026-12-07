@@ -502,33 +502,37 @@ export function buildFernRosetteGeometry({
   return mb.build();
 }
 
-/** 4. Sculpted 3D Bush / Coastal Shrub / Berry Bush (woody stems + spherical-normal foliage canopy!) */
+/** 4. Leafy Botanical 3D Bush / Coastal Shrub / Berry Bush (woody stems + dense multi-angled 3D leaf sprays!) */
 export function buildShrubGeometry({
   puffs = 9,
-  radius = 0.68,
-  height = 0.88,
-  leafColor = 0x4f7d3a,
-  shadowColor = 0x223b1c,
+  radius = 0.58,
+  height = 0.72,
+  leafColor = 0x5c9142,
+  shadowColor = 0x26441e,
   barkColor = 0x4e3927,
   hasBerries = false,
-  berryColor = 0xc8322a,
+  berryColor = 0xe23c30,
   seed = 404,
 } = {}) {
   const rng = mulberry32(seed);
   const mb = new MeshBuilder();
   const leafRGB = hexToLinearRGB(leafColor);
   const shadRGB = hexToLinearRGB(shadowColor);
+  const tipRGB = lerpRGB(leafRGB, [0.82, 0.92, 0.42], 0.24);
   const barkDark = hexToLinearRGB(barkColor);
-  const barkLight = lerpRGB(barkDark, [0.42, 0.34, 0.26], 0.35);
+  const barkLight = lerpRGB(barkDark, [0.44, 0.35, 0.26], 0.35);
   const berryRGB = hexToLinearRGB(berryColor);
 
-  // 3 short woody stems anchoring the shrub into the soil
-  for (let s = 0; s < 3; s += 1) {
-    const a = (s / 3) * Math.PI * 2 + rng() * 0.6;
+  // 4 forked woody stems anchoring the shrub organically into the soil
+  const stemCount = 4;
+  for (let s = 0; s < stemCount; s += 1) {
+    const a = (s / stemCount) * Math.PI * 2 + (rng() - 0.5) * 0.55;
+    const reach = radius * (0.30 + rng() * 0.24);
+    const sH = height * (0.48 + rng() * 0.24);
     appendTaperedTrunk(mb, {
-      x0: Math.cos(a) * 0.04, y0: -0.08, z0: Math.sin(a) * 0.04,
-      x1: Math.cos(a) * radius * 0.32, y1: height * 0.45, z1: Math.sin(a) * radius * 0.32,
-      r0: 0.055, r1: 0.022,
+      x0: Math.cos(a) * 0.03, y0: -0.08, z0: Math.sin(a) * 0.03,
+      x1: Math.cos(a) * reach, y1: sH, z1: Math.sin(a) * reach,
+      r0: 0.036, r1: 0.012,
       radialSegs: 5,
       heightSegs: 2,
       barkDark,
@@ -537,56 +541,57 @@ export function buildShrubGeometry({
     });
   }
 
-  const canopyCenter = [0, height * 0.42, 0];
+  // Dense multi-tiered rosette of ~44 overlapping arched 3D leafy sprigs radiating
+  // from inner shadowed stems to sunlit outer crown — crisp botanical silhouette,
+  // ZERO smooth low-poly boulder look!
+  const sprigCount = Math.max(36, puffs * 5);
+  for (let i = 0; i < sprigCount; i += 1) {
+    // Golden-angle phyllotaxis distributes leaves evenly without geometric symmetry
+    const yaw = i * 2.39996 + (rng() - 0.5) * 0.35;
+    const tier = i / sprigCount; // 0 = lower outer skirt -> 1 = sunlit upper crown
+    const radFrac = (1.0 - tier * 0.72) * (0.20 + rng() * 0.58);
+    const ox = Math.cos(yaw) * radius * radFrac;
+    const oz = Math.sin(yaw) * radius * radFrac;
+    const oy = height * (0.06 + tier * 0.56 + (rng() - 0.5) * 0.08);
 
-  // Central crown puff + ring of lush billowing outer leaf lobes
-  appendCanopyPuff(mb, {
-    cx: 0, cy: height * 0.56, cz: 0,
-    rx: radius * 0.62, ry: height * 0.46, rz: radius * 0.62,
-    canopyCenter,
-    baseHeight: height * 0.08,
-    totalHeight: height,
-    leafColor: leafRGB,
-    shadowColor: shadRGB,
-    sss: 0.62,
-    tintMask: 1.0,
-    seed: seed + 11,
-  });
+    const sprigH = height * (0.34 + (1.0 - tier * 0.35) * 0.26) * (0.82 + rng() * 0.34);
+    const sprigW = 0.095 + rng() * 0.055;
+    const tilt = 0.35 + (1.0 - tier) * 0.75 + (rng() - 0.5) * 0.25;
+    const bend = 0.45 + (1.0 - tier) * 0.65 + rng() * 0.25;
 
-  for (let i = 0; i < puffs - 1; i += 1) {
-    const a = (i / (puffs - 1)) * Math.PI * 2 + (rng() - 0.5) * 0.4;
-    const dist = radius * (0.36 + rng() * 0.36);
-    const py = height * (0.28 + rng() * 0.40);
-    const pr = radius * (0.32 + rng() * 0.24);
-    const px = Math.cos(a) * dist;
-    const pz = Math.sin(a) * dist;
+    const shade = Math.max(0, Math.min(1, 0.25 + tier * 0.55 + rng() * 0.20));
+    const rCol = lerpRGB(shadRGB, leafRGB, shade * 0.6);
+    const tCol = lerpRGB(leafRGB, tipRGB, shade);
 
-    appendCanopyPuff(mb, {
-      cx: px, cy: py, cz: pz,
-      rx: pr, ry: pr * (0.72 + rng() * 0.32), rz: pr,
-      canopyCenter,
-      baseHeight: height * 0.05,
-      totalHeight: height,
-      leafColor: leafRGB,
-      shadowColor: shadRGB,
-      sss: 0.65,
+    appendArchingBlade(mb, {
+      ox, oy, oz,
+      yaw,
+      tilt,
+      bend,
+      height: sprigH,
+      baseWidth: sprigW,
+      segments: 2,
+      rootColor: rCol,
+      tipColor: tCol,
+      sss: 0.78,
       tintMask: 1.0,
-      seed: seed + 37 + i * 19,
+      rootSink: 0,
     });
 
-    // Optional bright red 3D berry clusters nestled on outer shrub lobes
-    if (hasBerries && i % 2 === 0) {
-      const bx = px * 1.18;
-      const by = py + pr * 0.28;
-      const bz = pz * 1.18;
+    // Optional bright crimson 3D berry gems nestled among outer leafy sprigs
+    if (hasBerries && i % 6 === 2 && tier > 0.25) {
+      const distOut = (tilt + bend * 0.7) * sprigH * 0.72;
+      const bx = ox + Math.cos(yaw) * distOut;
+      const by = oy + sprigH * 0.65;
+      const bz = oz + Math.sin(yaw) * distOut;
       appendCanopyPuff(mb, {
         cx: bx, cy: by, cz: bz,
-        rx: 0.065, ry: 0.065, rz: 0.065,
-        canopyCenter,
-        baseHeight: height * 0.1,
+        rx: 0.036, ry: 0.036, rz: 0.036,
+        canopyCenter: [0, height * 0.45, 0],
+        baseHeight: 0,
         totalHeight: height,
         leafColor: berryRGB,
-        shadowColor: lerpRGB(berryRGB, [0.15, 0.02, 0.02], 0.55),
+        shadowColor: lerpRGB(berryRGB, [0.16, 0.02, 0.02], 0.55),
         sss: 0.35,
         tintMask: 0.0,
         seed: seed + 101 + i * 7,

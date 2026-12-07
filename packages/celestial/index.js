@@ -174,7 +174,9 @@ const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uM
     const moonElevVis = smoothstep(0.0, 0.35, normalize(uMoonDir).y);
     const moonWash = float(1.0).sub(moonFullness.mul(moonElevVis).mul(0.35));
 
-    col = col.mul(horizon).mul(nightVis).mul(moonWash).mul(0.58);
+    // Smooth Gaussian latitude edge envelope ensures ZERO visible galactic band cutoff!
+    const latEnvelope = smoothstep(0.45, 0.18, abs(galLat));
+    col = col.mul(horizon).mul(latEnvelope).mul(nightVis).mul(moonWash).mul(0.58);
     const alpha = clamp(length(col).mul(2.2), 0.0, 1.0);
     out.assign(vec4(col, alpha));
   });
@@ -472,18 +474,25 @@ const renderAurora = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uAuroraIntensity
   const out = vec4(0.0).toVar();
   const nightVis = smoothstep(float(-0.04), float(-0.16), uSkySunDir.y).mul(uAuroraIntensity);
 
-  If(nightVis.greaterThan(0.002).and(dir.y.greaterThan(0.03)).and(dir.y.lessThan(0.75)), () => {
-    // Project ray onto an atmospheric curtain plane at altitude ~110 km.
-    const pXZ = dir.xz.div(max(dir.y, 0.08));
-    const t = uTime.mul(0.18);
-    const waveA = sin(pXZ.x.mul(0.65).add(t).add(sin(pXZ.y.mul(0.42).sub(t.mul(0.7))).mul(1.4)));
-    const waveB = sin(pXZ.x.mul(1.35).sub(t.mul(0.8)).add(cos(pXZ.y.mul(0.85).add(t)).mul(1.1)));
-    const ribbon = exp(pow(waveA.mul(0.65).add(waveB.mul(0.35)), 2.0).mul(-5.5));
-    const verticalRays = sin(pXZ.x.mul(6.5).add(pXZ.y.mul(3.2)).add(t.mul(2.2))).mul(0.35).add(0.65);
-
-    const altFade = smoothstep(0.04, 0.22, dir.y).mul(oneMinus(smoothstep(0.32, 0.72, dir.y)));
-    const colGrad = mix(vec3(0.08, 0.92, 0.56), vec3(0.46, 0.18, 0.88), smoothstep(0.14, 0.52, dir.y));
-    const col = colGrad.mul(ribbon).mul(verticalRays).mul(altFade).mul(nightVis).mul(0.58);
+  If(nightVis.greaterThan(0.002).and(dir.y.greaterThan(0.03)).and(dir.y.lessThan(0.80)), () => {
+    // Organic shimmering Icelandic Aurora Borealis curtains: vertically draped
+    // ribbons sweeping across azimuth with gentle wave folds & emerald-to-violet fade!
+    const az = atan(dir.z, dir.x);
+    const t = uTime.mul(0.24);
+    const fold1 = sin(az.mul(2.6).add(t.mul(0.8)).add(sin(az.mul(1.3).sub(t.mul(0.45))).mul(1.6)));
+    const fold2 = sin(az.mul(5.2).sub(t.mul(1.1)).add(cos(az.mul(2.1).add(t.mul(0.6))).mul(1.2)));
+    // Vertical curtain base undulates gently with azimuth
+    const baseEl = float(0.16).add(fold1.mul(0.065)).add(fold2.mul(0.032));
+    const hAboveBase = dir.y.sub(baseEl);
+    // Sharp luminous lower edge + soft towering vertical curtain glow upward
+    const curtainMask = smoothstep(-0.02, 0.055, hAboveBase).mul(exp(max(hAboveBase, 0.0).mul(-4.8)));
+    // Vertical magnetic-field shimmer rays rippling along the curtain
+    const vertRays = sin(az.mul(22.0).add(fold1.mul(4.5)).add(t.mul(1.8))).mul(0.28)
+      .add(sin(az.mul(39.0).sub(t.mul(2.4))).mul(0.16))
+      .add(0.62);
+    const ribbonEnv = smoothstep(-0.35, 0.65, fold1.mul(0.65).add(fold2.mul(0.35)));
+    const colGrad = mix(vec3(0.06, 0.96, 0.56), vec3(0.56, 0.16, 0.92), smoothstep(0.04, 0.34, hAboveBase));
+    const col = colGrad.mul(curtainMask).mul(vertRays).mul(ribbonEnv).mul(nightVis).mul(0.85);
     out.assign(vec4(col, clamp(length(col), 0.0, 1.0)));
   });
 
