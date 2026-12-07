@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" href="data:," />
-  <title>Metaverse</title>
+  <title>Global Space</title>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #04070c; }
     canvas { display: block; }
@@ -740,15 +740,15 @@
 
     .boot-title {
       margin: 0;
-      font: 300 clamp(22px, 3.6vw, 32px)/1.15 var(--sans);
-      letter-spacing: .56em; text-indent: .56em;
+      font: 300 clamp(20px, 3.1vw, 27px)/1.15 var(--sans);
+      letter-spacing: .4em; text-indent: .4em;
       color: rgba(246, 250, 255, 0.96);
       text-shadow: 0 2px 26px rgba(170, 214, 255, 0.18);
       opacity: 0; transform: translateY(10px);
       animation: bootTitleIn 1.15s cubic-bezier(.22,1,.36,1) .24s forwards;
     }
     @keyframes bootTitleIn {
-      to { opacity: 1; transform: translateY(0); letter-spacing: .48em; text-indent: .48em; }
+      to { opacity: 1; transform: translateY(0); letter-spacing: .34em; text-indent: .34em; }
     }
 
     .boot-tagline {
@@ -934,14 +934,14 @@
     /* Mobile-friendly minimalist intro screen. */
     @media (max-width: 640px), (max-height: 520px) {
       .boot-emblem { width: 40px; height: 40px; margin-bottom: 18px; }
-      .boot-title { font-size: clamp(20px, 7.5vw, 26px); letter-spacing: .34em; text-indent: .34em; }
+      .boot-title { font-size: clamp(18px, 6.6vw, 24px); letter-spacing: .3em; text-indent: .3em; }
       .boot-tagline { font-size: 10px; letter-spacing: .18em; }
       #boot-operator { font-size: 16px; }
       #boot-enter { padding: 12px 28px; }
     }
   </style>
 
-  <!-- In-repo metaverse-* packages resolved locally; Three.js (WebGPU build)
+  <!-- In-repo global-space-* packages resolved locally; Three.js (WebGPU build)
        and Rapier remain pinned on jsDelivr CDN. -->
   <script type="importmap">
   {
@@ -950,11 +950,11 @@
       "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
       "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
-      "metaverse-avatar": "./packages/avatar/index.js",
-      "metaverse-terrain": "./packages/terrain/index.js",
-      "metaverse-sky": "./packages/sky/index.js",
-      "metaverse-celestial": "./packages/celestial/index.js",
-      "metaverse-vegetation": "./packages/vegetation/index.js",
+      "global-space-avatar": "./packages/avatar/index.js",
+      "global-space-terrain": "./packages/terrain/index.js",
+      "global-space-sky": "./packages/sky/index.js",
+      "global-space-celestial": "./packages/celestial/index.js",
+      "global-space-vegetation": "./packages/vegetation/index.js",
       "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.19.3/rapier.mjs"
     }
   }
@@ -999,7 +999,7 @@
   </div>
 
   <!-- minimalist progressive intro screen -->
-  <div id="boot" role="dialog" aria-label="Entering Metaverse">
+  <div id="boot" role="dialog" aria-label="Entering Global Space">
     <div class="boot-stage">
       <div class="boot-emblem" aria-hidden="true">
         <svg viewBox="0 0 48 48">
@@ -1012,7 +1012,7 @@
         </svg>
       </div>
 
-      <h1 class="boot-title">METAVERSE</h1>
+      <h1 class="boot-title">GLOBAL SPACE</h1>
       <div class="boot-tagline">Island · Sky · Orbit</div>
 
       <div class="boot-progress-wrap">
@@ -1087,7 +1087,7 @@
       window.addEventListener('keydown', onKeyDown);
 
       // Minimalist top-right orbital menu + persistent Control Help toggle
-      const HUD_STORAGE_KEY = 'metaverse.hudHidden';
+      const HUD_STORAGE_KEY = 'global-space.hudHidden';
       const cornerNav = document.getElementById('corner-nav');
       const menuBtn = document.getElementById('menu-btn');
       const menuToggleHud = document.getElementById('menu-toggle-hud');
@@ -1140,7 +1140,15 @@
         const remaining = Math.max(0, MIN_CHOREO_MS - (performance.now() - bootStartTime));
         setTimeout(() => {
           enter.disabled = false;
-          requestAnimationFrame(() => boot.classList.add('is-ready'));
+          requestAnimationFrame(() => {
+            boot.classList.add('is-ready');
+            if (!dismissed) nameInput?.focus({ preventScroll: true });
+            setTimeout(() => {
+              if (!dismissed && nameInput && document.activeElement !== nameInput) {
+                nameInput.focus({ preventScroll: true });
+              }
+            }, 260);
+          });
         }, remaining);
       };
     })();
@@ -1155,21 +1163,21 @@
     import { outline } from 'three/addons/tsl/display/OutlineNode.js';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-    import { Avatar, SLIDERS, SEX_PRESETS } from 'metaverse-avatar';
+    import { Avatar, SLIDERS, SEX_PRESETS } from 'global-space-avatar';
     import {
       TerrainRegion, loadPBRTextureSet,
       DEFAULT_TEXTURE_HEIGHTS, DEFAULT_TEXTURE_BLEND_WIDTH,
-    } from 'metaverse-terrain';
-    import { createAtmosphereSky, CloudSkyLayer, Precipitation } from 'metaverse-sky';
+    } from 'global-space-terrain';
+    import { createAtmosphereSky, CloudSkyLayer, Precipitation } from 'global-space-sky';
     import { PlayerController } from './playerController.js';
     import { BlockSummoner } from './blocks.js';
     import { PrimitiveBuilder } from './primitives.js';
-    import { CelestialBodies } from 'metaverse-celestial';
+    import { CelestialBodies } from 'global-space-celestial';
     import { MultiplayerManager } from './multiplayer.js';
     import { WorldIO } from './worldIO.js';
-    import { VegetationLayer, createVegetationPointsFromHeightMap } from 'metaverse-vegetation';
+    import { VegetationLayer, createVegetationPointsFromHeightMap } from 'global-space-vegetation';
     import { resolveAgentName } from './agentName.js';
-    import { installMetaverseWebMCP } from './webmcp.js';
+    import { installGlobalSpaceWebMCP } from './webmcp.js';
     import { createAtomicPlatform } from './atomicPlatform.js';
     import { createBeachPalms } from './beachPalms.js';
 
@@ -1273,7 +1281,7 @@
     };
 
     // ---- renderer / scene -------------------------------------------------
-    // Match the sibling metaverse-* examples: import from three/webgpu, create a
+    // Match the sibling global-space-* examples: import from three/webgpu, create a
     // WebGPURenderer, and await init() before constructing renderer-dependent
     // helpers. Keep antialiasing on the renderer because WebGPU postprocessing
     // is not wired up here.
@@ -1296,7 +1304,7 @@
         ? 'WEBGL'
         : 'UNKNOWN';
     if (rendererNameEl) rendererNameEl.textContent = rendererBackendName;
-    console.log(`[Metaverse] Using ${rendererBackendName} backend via WebGPURenderer.`, renderer.backend);
+    console.log(`[Global Space] Using ${rendererBackendName} backend via WebGPURenderer.`, renderer.backend);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x9fb7d5);
@@ -2324,7 +2332,7 @@
 
     window.__bootProgress?.(0.94, 'Entering world');
 
-    webmcp = await installMetaverseWebMCP({
+    webmcp = await installGlobalSpaceWebMCP({
       scene,
       terrain,
       vegetation,

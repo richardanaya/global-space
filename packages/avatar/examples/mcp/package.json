@@ -1,9 +1,9 @@
 {
-  "name": "metaverse-avatar-mcp-example",
+  "name": "global-space-avatar-mcp-example",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Standalone example: control a metaverse-avatar scene over MCP. Runs an MCP server + WebSocket bridge that relays tool calls into an avatar page in the browser.",
+  "description": "Standalone example: control a global-space-avatar scene over MCP. Runs an MCP server + WebSocket bridge that relays tool calls into an avatar page in the browser.",
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js"

@@ -9,13 +9,13 @@
 //     Metallic / AO). Click a slot or drag-and-drop an image onto it; each slot
 //     shows a thumbnail preview of its current map.
 //
-// The shape + material model comes straight from the metaverse-avatar studio
+// The shape + material model comes straight from the global-space-avatar studio
 // example (SLIDERS / SEX_PRESETS / PBR_CHANNELS, applyShape, setSkinMap, …).
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { SLIDERS, SEX_PRESETS, PBR_CHANNELS } from 'metaverse-avatar';
+import { SLIDERS, SEX_PRESETS, PBR_CHANNELS } from 'global-space-avatar';
 import { showPanel, hidePanel } from './panelFade.js';
 
 const REGION_LABELS = { face: 'Face', upper: 'Upper body', lower: 'Lower body', eyes: 'Eyes' };

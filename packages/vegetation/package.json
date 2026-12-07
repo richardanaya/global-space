@@ -1,5 +1,5 @@
 {
-  "name": "metaverse-vegetation",
+  "name": "global-space-vegetation",
   "version": "0.2.0",
   "description": "ES module Three.js WebGPU/TSL point-based vegetation rendering with PBR instanced sprite parts for grasses, flowers, shrubs, trees, firs, and bamboo",
   "type": "module",
@@ -42,7 +42,7 @@
     "bamboo",
     "forest",
     "instancing",
-    "metaverse",
+    "global-space",
     "webgpu",
     "tsl",
     "procedural"

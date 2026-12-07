@@ -1,5 +1,5 @@
 {
-  "name": "metaverse-terrain",
+  "name": "global-space-terrain",
   "version": "0.4.1",
   "description": "ES module Three.js terrain heightfield with PBR texture blending, animated water, and brush editing",
   "type": "module",
@@ -39,7 +39,7 @@
     "threejs",
     "terrain",
     "heightmap",
-    "metaverse",
+    "global-space",
     "webgpu",
     "webgl",
     "tsl",

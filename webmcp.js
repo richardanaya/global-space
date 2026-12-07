@@ -1,11 +1,11 @@
 /**
  * webmcp.js — W3C WebMCP (document.modelContext / navigator.modelContext)
- * entity-driven tool interface for metaverse-world.
+ * entity-driven tool interface for global-space.
  *
  * Designed as a zero-UX foundation where world entities (terrain, ocean, sky,
  * camera, and future blocks/avatars/props) register their capabilities as
  * structured JSON-Schema WebMCP tools. Also exposes a deterministic in-page
- * mirror on `window.metaverseMCP` so agents work identically in browsers with
+ * mirror on `window.globalSpaceMCP` so agents work identically in browsers with
  * or without Chrome's experimental WebMCP flag enabled.
  */
 
@@ -23,7 +23,7 @@ import {
   getCanonicalBone,
   listBones,
   syncBoneToAllParts,
-} from 'metaverse-avatar';
+} from 'global-space-avatar';
 import { PRIMITIVE_SHAPES, createFloatingLabelSprite } from './primitives.js';
 
 const WINDLIGHT_PRESETS = {
@@ -277,7 +277,7 @@ function sampleTerrainHeightAt(terrain, x, z) {
   return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a, b, tx), THREE.MathUtils.lerp(c, d, tx), tz);
 }
 
-export class MetaverseWebMCP {
+export class GlobalSpaceWebMCP {
   constructor() {
     this.entities = new Map();
     this.tools = new Map();
@@ -395,7 +395,7 @@ export class MetaverseWebMCP {
   }
 }
 
-export async function installMetaverseWebMCP({
+export async function installGlobalSpaceWebMCP({
   scene,
   terrain,
   vegetation,
@@ -426,9 +426,9 @@ export async function installMetaverseWebMCP({
   getSpaceFactor,
 }) {
   const skyCtrl = skyState ?? skyEditor ?? null;
-  const mcp = new MetaverseWebMCP();
+  const mcp = new GlobalSpaceWebMCP();
   if (typeof window !== 'undefined') {
-    window.metaverseMCP = mcp;
+    window.globalSpaceMCP = mcp;
   }
 
   const getTerrainState = () => ({
@@ -734,6 +734,178 @@ export async function installMetaverseWebMCP({
     return { emote: emoteName, active: true, duration: duration ?? null };
   };
 
+  const _tmpBonePos = new THREE.Vector3();
+  const _tmpBox = new THREE.Box3();
+  const _tmpMeshBox = new THREE.Box3();
+  const _tmpSize = new THREE.Vector3();
+  const _round3 = (arr) => arr.map((n) => Number((n ?? 0).toFixed(3)));
+
+  const getBoneWorldPos = (boneName) => {
+    if (!avatar) return null;
+    const bone = getCanonicalBone(avatar, boneName);
+    if (!bone) return null;
+    bone.updateWorldMatrix(true, false);
+    bone.getWorldPosition(_tmpBonePos);
+    return _round3(_tmpBonePos.toArray());
+  };
+
+  const getAvatarMetrics = (relativeOffset = null) => {
+    const pos = avatar?.group?.position ?? new THREE.Vector3();
+    const px = pos.x, py = pos.y, pz = pos.z;
+    const s = player?.scale ?? 1.0;
+    const yaw = player?.yaw ?? 0;
+    const forward = [Math.cos(yaw), 0, -Math.sin(yaw)];
+    const right = [Math.sin(yaw), 0, Math.cos(yaw)];
+    const compass = compassBearing(forward[0], forward[2]);
+
+    // Compute real world-space bounding box of avatar meshes (excluding floating speech sprites)
+    _tmpBox.makeEmpty();
+    if (avatar?.group) {
+      avatar.group.updateWorldMatrix(true, true);
+      avatar.group.traverse((obj) => {
+        if (!obj.isMesh || obj.isSprite || !obj.visible || !obj.geometry) return;
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        if (!obj.geometry.boundingBox) return;
+        _tmpMeshBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+        _tmpBox.union(_tmpMeshBox);
+      });
+    }
+
+    const headPos = getBoneWorldPos('mHead');
+    const chestPos = getBoneWorldPos('mChest');
+    const pelvisPos = getBoneWorldPos('mPelvis');
+    const leftHandPos = getBoneWorldPos('mWristLeft');
+    const rightHandPos = getBoneWorldPos('mWristRight');
+
+    const eyePos = headPos
+      ? _round3([headPos[0] + forward[0] * 0.08 * s, headPos[1] + 0.065 * s, headPos[2] + forward[2] * 0.08 * s])
+      : _round3([px, py + 1.60 * s, pz]);
+
+    // Real posed/shaped height: bone crown (reflects crouch & height slider) or mesh box fallback
+    const boneCrownY = headPos ? headPos[1] + 0.145 * s : null;
+    const meshHeight = !_tmpBox.isEmpty() ? (_tmpBox.max.y - _tmpBox.min.y) : (1.74 * s);
+    const liveHeight = boneCrownY != null ? Math.max(0.5, boneCrownY - py) : meshHeight;
+    const eyeHeight = Math.max(0.3, eyePos[1] - py);
+
+    const bbox = !_tmpBox.isEmpty()
+      ? {
+          min: _round3(_tmpBox.min.toArray()),
+          max: _round3([_tmpBox.max.x, boneCrownY != null ? Math.max(_tmpBox.min.y + liveHeight, py + liveHeight) : _tmpBox.max.y, _tmpBox.max.z]),
+          size: _round3([
+            _tmpBox.getSize(_tmpSize).x,
+            liveHeight,
+            _tmpBox.getSize(_tmpSize).z,
+          ]),
+        }
+      : {
+          min: _round3([px - 0.35 * s, py, pz - 0.25 * s]),
+          max: _round3([px + 0.35 * s, py + liveHeight, pz + 0.25 * s]),
+          size: _round3([0.7 * s, liveHeight, 0.5 * s]),
+        };
+
+    const groundY = terrain ? sampleTerrainHeightAt(terrain, px, pz) : 0;
+    const vx = player?.flying ? (player._flyVelX ?? 0) : ((player?._velX ?? 0) + (player?._airVelX ?? 0));
+    const vy = player?.flying ? (player._flyVelY ?? 0) : (player?._vy ?? 0);
+    const vz = player?.flying ? (player._flyVelZ ?? 0) : ((player?._velZ ?? 0) + (player?._airVelZ ?? 0));
+    const speed = Math.hypot(vx, vy, vz);
+
+    const metrics = {
+      height: Number(liveHeight.toFixed(3)),
+      standingHeight: Number(meshHeight.toFixed(3)),
+      eyeHeight: Number(eyeHeight.toFixed(3)),
+      width: bbox.size[0],
+      depth: bbox.size[2],
+      scale: Number(s.toFixed(3)),
+      position: _round3([px, py, pz]),
+      altitude: Number(py.toFixed(3)),
+      groundHeight: Number(groundY.toFixed(3)),
+      heightAboveGround: Number((py - groundY).toFixed(3)),
+      biome: classifyBiome(px, py, pz),
+      facing: {
+        forward: _round3(forward),
+        right: _round3(right),
+        up: [0, 1, 0],
+        yaw: Number(yaw.toFixed(4)),
+        yawDeg: Number((THREE.MathUtils.radToDeg(yaw)).toFixed(2)),
+        compass,
+      },
+      velocity: _round3([vx, vy, vz]),
+      speed: Number(speed.toFixed(3)),
+      landmarks: {
+        feet: _round3([px, py, pz]),
+        pelvis: pelvisPos,
+        chest: chestPos,
+        head: headPos,
+        eyes: eyePos,
+        leftHand: leftHandPos,
+        rightHand: rightHandPos,
+      },
+      boundingBox: bbox,
+    };
+
+    if (Array.isArray(relativeOffset) && relativeOffset.length === 3) {
+      const [fwdOff, upOff, rightOff] = relativeOffset;
+      const rx = px + forward[0] * fwdOff + right[0] * rightOff;
+      const ry = py + upOff;
+      const rz = pz + forward[2] * fwdOff + right[2] * rightOff;
+      metrics.relativeWorldPoint = _round3([rx, ry, rz]);
+      if (terrain) {
+        metrics.relativeGroundY = Number(sampleTerrainHeightAt(terrain, rx, rz).toFixed(3));
+      }
+    }
+    return metrics;
+  };
+
+  const getPlayerStateSnapshot = (relativeOffset = null) => {
+    const m = getAvatarMetrics(relativeOffset);
+    return {
+      agentName: player?.agentName ?? null,
+      position: m.position,
+      altitude: m.altitude,
+      groundHeight: m.groundHeight,
+      heightAboveGround: m.heightAboveGround,
+      biome: m.biome,
+      yaw: m.facing.yaw,
+      yawDeg: m.facing.yawDeg,
+      facing: m.facing,
+      avatarHeight: m.height,
+      eyeHeight: m.eyeHeight,
+      eyePosition: m.landmarks.eyes,
+      scale: m.scale,
+      velocity: m.velocity,
+      speed: m.speed,
+      grounded: Boolean(player?.grounded),
+      flying: Boolean(player?.flying),
+      crouching: Boolean(player?.crouching),
+      active: Boolean(player?.active),
+      navigation: player?.getNavigationState?.() ?? { active: false },
+      animationState: player?._stateKey ?? null,
+      availableStates: Object.keys(player?._clips ?? {}),
+      spaceFactor: typeof getSpaceFactor === 'function' ? Number(getSpaceFactor().toFixed(3)) : 0,
+      inOuterSpace: typeof getSpaceFactor === 'function' ? getSpaceFactor() >= 0.99 : false,
+      ...(m.relativeWorldPoint ? { relativeWorldPoint: m.relativeWorldPoint, relativeGroundY: m.relativeGroundY } : {}),
+    };
+  };
+
+  const classifyRaycastHit = (hitObj) => {
+    let cur = hitObj;
+    while (cur) {
+      if (cur === terrain?.terrainMesh) return { kind: 'terrain', id: 'terrain', name: 'terrain' };
+      if (atomicPlatform?.group && cur === atomicPlatform.group) return { kind: 'landmark', id: 'science_platform', name: 'science_platform' };
+      if (cur.userData?.mcpId) return { kind: 'block', id: cur.userData.mcpId, name: cur.name || cur.userData.mcpId };
+      if (primitives?.items) {
+        for (const [id, rec] of primitives.items) {
+          if (rec.mesh === cur) return { kind: 'primitive', id, shape: rec.shape, name: rec.name, parentId: rec.parentId };
+        }
+      }
+      for (const glb of importedModels) {
+        if (glb.object === cur) return { kind: 'glb', id: glb.id, name: glb.name };
+      }
+      cur = cur.parent;
+    }
+    return { kind: 'world', id: null, name: hitObj?.name || 'mesh' };
+  };
+
   // Per-frame tick hook called from index.html animation loop
   const _waveEuler = new THREE.Euler();
   const _waveQuat = new THREE.Quaternion();
@@ -784,7 +956,7 @@ export async function installMetaverseWebMCP({
     // --- World Registry & Import/Export Entity ---
     mcp.registerEntity('world', {
       type: 'world',
-      description: 'Top-level metaverse entity directory and JSON world import/export.',
+      description: 'Top-level world entity directory and JSON world import/export.',
       getState: () => ({
         backend: mcp.getBackend(),
         entityCount: mcp.entities.size,
@@ -875,6 +1047,75 @@ export async function installMetaverseWebMCP({
           },
         },
         {
+          name: 'world_raycast',
+          description: 'Cast a 3D ray from the avatar eyes along their facing direction, from the camera view center, or from a custom origin/direction to inspect what is directly ahead (terrain, platform, primitives, blocks, GLBs).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              from: { type: 'string', enum: ['avatar_eyes', 'camera', 'custom'], description: 'Ray origin/direction source (default "avatar_eyes").' },
+              origin: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Custom ray origin [x, y, z] when from="custom".' },
+              direction: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Custom ray direction [dx, dy, dz] when from="custom".' },
+              pitchDeg: { type: 'number', minimum: -85, maximum: 85, description: 'Optional vertical pitch adjustment in degrees for from="avatar_eyes" (negative looks down toward ground, positive looks up).' },
+              maxDistance: { type: 'number', minimum: 0.5, maximum: 500, description: 'Maximum ray length in meters (default 150).' },
+            },
+          },
+          async execute(args = {}) {
+            const mode = args.from ?? 'avatar_eyes';
+            const maxDist = THREE.MathUtils.clamp(args.maxDistance ?? 150, 0.5, 500);
+            const orig = new THREE.Vector3();
+            const dir = new THREE.Vector3();
+
+            if (mode === 'camera') {
+              orig.copy(camera.position);
+              camera.getWorldDirection(dir).normalize();
+            } else if (mode === 'custom') {
+              if (!Array.isArray(args.origin) || !Array.isArray(args.direction)) {
+                throw new Error('custom raycast requires origin [x,y,z] and direction [dx,dy,dz]');
+              }
+              orig.set(...args.origin);
+              dir.set(...args.direction).normalize();
+            } else {
+              const m = getAvatarMetrics();
+              orig.set(...m.landmarks.eyes);
+              const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(args.pitchDeg ?? 0, -85, 85));
+              dir.set(
+                m.facing.forward[0] * Math.cos(pitch),
+                Math.sin(pitch),
+                m.facing.forward[2] * Math.cos(pitch),
+              ).normalize();
+            }
+
+            const targets = [...(blocks?.meshes?.() ?? []), ...(primitives?.meshes?.() ?? [])];
+            if (terrain?.group?.visible && terrain?.terrainMesh) targets.push(terrain.terrainMesh);
+            if (atomicPlatform?.group?.visible) targets.push(atomicPlatform.group);
+            for (const glb of importedModels) targets.push(glb.object);
+
+            const rc = new THREE.Raycaster(orig, dir, 0.05, maxDist);
+            const hits = rc.intersectObjects(targets, true).filter((h) => !h.object.isSprite);
+            if (!hits.length) {
+              return mcpResult({
+                hit: false,
+                origin: _round3(orig.toArray()),
+                direction: _round3(dir.toArray()),
+                maxDistance: maxDist,
+              });
+            }
+            const first = hits[0];
+            const normal = first.face?.normal
+              ? first.face.normal.clone().transformDirection(first.object.matrixWorld).normalize()
+              : null;
+            return mcpResult({
+              hit: true,
+              distance: Number(first.distance.toFixed(3)),
+              point: _round3(first.point.toArray()),
+              normal: normal ? _round3(normal.toArray()) : null,
+              target: classifyRaycastHit(first.object),
+              origin: _round3(orig.toArray()),
+              direction: _round3(dir.toArray()),
+            });
+          },
+        },
+        {
           name: 'world_landmarks',
           description: 'Second Life Landmarks & Teleport: list built-in/saved landmarks (science_platform, island_beach, mountain_summit, sky_clouds, outer_space_orbit), save your current spot, delete custom landmarks, or teleport directly to any landmark.',
           inputSchema: {
@@ -930,7 +1171,7 @@ export async function installMetaverseWebMCP({
         },
         {
           name: 'world_export',
-          description: 'Export world entities (terrain, atmosphere, objects, avatars) as metaverse-world JSON, optionally triggering a browser download.',
+          description: 'Export world entities (terrain, atmosphere, objects, avatars) as global-space JSON, optionally triggering a browser download.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -952,12 +1193,12 @@ export async function installMetaverseWebMCP({
         },
         {
           name: 'world_import',
-          description: 'Import a metaverse-world JSON object (or JSON string) into the live world, optionally selecting a subset of entities.',
+          description: 'Import a global-space JSON object (or JSON string) into the live world, optionally selecting a subset of entities.',
           inputSchema: {
             type: 'object',
             properties: {
               data: {
-                description: 'Parsed metaverse-world JSON object or raw JSON string.',
+                description: 'Parsed global-space JSON object or raw JSON string.',
               },
               entities: {
                 type: 'array',
@@ -1562,7 +1803,7 @@ export async function installMetaverseWebMCP({
               filename: { type: 'string', description: 'Optional filename stem when download is true.' },
             },
           },
-          async execute({ format = 'jpeg', quality = 0.82, maxWidth = 960, download = false, filename = 'metaverse-snapshot' } = {}) {
+          async execute({ format = 'jpeg', quality = 0.82, maxWidth = 960, download = false, filename = 'global-space-snapshot' } = {}) {
             const src = renderer?.domElement;
             if (!src || !src.width || !src.height) return mcpResult({ error: 'renderer canvas unavailable' });
             const scale = Math.min(1, maxWidth / src.width);
@@ -1597,45 +1838,26 @@ export async function installMetaverseWebMCP({
     // --- Player Locomotion, Flight & Space Altitude Entity ---
     mcp.registerEntity('player', {
       type: 'player',
-      description: 'Player character position, orientation, walking/running/crouching/flying state, orbital outer-space ascent, and agent name.',
-      getState: () => {
-        const pos = avatar?.group?.position?.toArray() ?? [0, 0, 0];
-        return {
-          agentName: player?.agentName ?? null,
-          position: pos,
-          altitude: pos[1],
-          yaw: player?.yaw ?? 0,
-          grounded: Boolean(player?.grounded),
-          flying: Boolean(player?.flying),
-          crouching: Boolean(player?.crouching),
-          active: Boolean(player?.active),
-          animationState: player?._stateKey ?? null,
-          availableStates: Object.keys(player?._clips ?? {}),
-          spaceFactor: typeof getSpaceFactor === 'function' ? Number(getSpaceFactor().toFixed(3)) : 0,
-          inOuterSpace: typeof getSpaceFactor === 'function' ? getSpaceFactor() >= 0.99 : false,
-        };
-      },
+      description: 'Player character position, facing direction, avatar height/eye level, velocity, walking/running/crouching/flying state, orbital outer-space ascent, and agent name.',
+      getState: () => getPlayerStateSnapshot(),
       tools: [
         {
           name: 'player_get_state',
-          description: 'Inspect player position, altitude, yaw, flying/crouching/grounded flags, current animation state, agent name, and outer-space orbital factor.',
-          inputSchema: { type: 'object', properties: {} },
-          async execute() {
-            const pos = avatar?.group?.position?.toArray() ?? [0, 0, 0];
-            return mcpResult({
-              agentName: player?.agentName ?? null,
-              position: pos,
-              altitude: pos[1],
-              yaw: player?.yaw ?? 0,
-              grounded: Boolean(player?.grounded),
-              flying: Boolean(player?.flying),
-              crouching: Boolean(player?.crouching),
-              active: Boolean(player?.active),
-              animationState: player?._stateKey ?? null,
-              availableStates: Object.keys(player?._clips ?? {}),
-              spaceFactor: typeof getSpaceFactor === 'function' ? Number(getSpaceFactor().toFixed(3)) : 0,
-              inOuterSpace: typeof getSpaceFactor === 'function' ? getSpaceFactor() >= 0.99 : false,
-            });
+          description: 'Inspect player position, facing direction (forward/right vectors, yaw, compass), live avatar height & eye position, ground clearance, velocity, biome, flying/crouching/grounded flags, animation state, and optional world point at a relative [forward, up, right] offset.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              relativeOffset: {
+                type: 'array',
+                items: { type: 'number' },
+                minItems: 3,
+                maxItems: 3,
+                description: 'Optional [forward, up, right] offset in meters relative to the avatar feet & facing direction; returns exact relativeWorldPoint and relativeGroundY.',
+              },
+            },
+          },
+          async execute({ relativeOffset = null } = {}) {
+            return mcpResult(getPlayerStateSnapshot(relativeOffset));
           },
         },
         {
@@ -1812,6 +2034,7 @@ export async function installMetaverseWebMCP({
           }));
         }
         return {
+          metrics: getAvatarMetrics(),
           sliders: { ...(avatarState?.sliderState ?? {}) },
           clothingLayers: layers,
           attachments: (avatar.attachments?.entries ?? []).map((e) => ({
@@ -1835,14 +2058,21 @@ export async function installMetaverseWebMCP({
       tools: [
         {
           name: 'avatar_get_state',
-          description: 'Inspect current avatar shape sliders, available slider IDs/groups, clothing layers, 3D attachments, soft-body physics, blinking, and eye look-at.',
+          description: 'Inspect live avatar spatial metrics (height, standingHeight, eyeHeight, width/depth, facing forward/right/yaw/compass, position, ground clearance, velocity, world-space head/eyes/chest/hand landmarks, boundingBox, and optional [forward, up, right] relativeWorldPoint) plus shape sliders, clothing layers, 3D attachments, soft-body physics, blinking, and eye look-at.',
           inputSchema: {
             type: 'object',
             properties: {
               includeSliderCatalog: { type: 'boolean', description: 'If true, includes the full list of all supported Ruth2 shape slider IDs, labels, and groups.' },
+              relativeOffset: {
+                type: 'array',
+                items: { type: 'number' },
+                minItems: 3,
+                maxItems: 3,
+                description: 'Optional [forward, up, right] offset in meters relative to the avatar feet & facing direction; returns exact relativeWorldPoint and relativeGroundY inside metrics.',
+              },
             },
           },
-          async execute({ includeSliderCatalog = false } = {}) {
+          async execute({ includeSliderCatalog = false, relativeOffset = null } = {}) {
             if (!avatar) return mcpResult({ error: 'avatar unavailable' });
             const layers = {};
             for (const r of ['upper', 'lower']) {
@@ -1853,6 +2083,7 @@ export async function installMetaverseWebMCP({
               }));
             }
             const out = {
+              metrics: getAvatarMetrics(relativeOffset),
               sliders: { ...(avatarState?.sliderState ?? {}) },
               clothingLayers: layers,
               attachments: (avatar.attachments?.entries ?? []).map((e) => ({

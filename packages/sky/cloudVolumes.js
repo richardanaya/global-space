@@ -1,4 +1,4 @@
-// One-time CPU-baked procedural volumetric cloud textures for metaverse-sky.
+// One-time CPU-baked procedural volumetric cloud textures for global-space-sky.
 //
 // Zero per-frame CPU cost; fast ~220ms one-time bake using precomputed wrap,
 // gradient, and Worley feature lookup tables:

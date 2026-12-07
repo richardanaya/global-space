@@ -1,7 +1,7 @@
 {
-  "name": "metaverse-celestial",
+  "name": "global-space-celestial",
   "version": "0.2.0",
-  "description": "Shader-based moon, planets, and stars for Three.js metaverse skies",
+  "description": "Shader-based moon, planets, and stars for Three.js world skies",
   "type": "module",
   "sideEffects": false,
   "author": "Richard Anaya",
@@ -38,7 +38,7 @@
     "stars",
     "moon",
     "planets",
-    "metaverse",
+    "global-space",
     "webgl",
     "shader"
   ]

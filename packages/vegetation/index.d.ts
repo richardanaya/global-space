@@ -1,5 +1,5 @@
 /**
- * metaverse-vegetation — WebGPU/TSL point-based instanced vegetation rendering for Three.js.
+ * global-space-vegetation — WebGPU/TSL point-based instanced vegetation rendering for Three.js.
  * Requires `WebGPURenderer` from `'three/webgpu'` (auto-falls back to WebGL2).
  */
 import type * as THREE from 'three';

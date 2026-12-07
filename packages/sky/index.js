@@ -1,5 +1,5 @@
 /**
- * metaverse-sky - Three.js WebGPU/TSL sky, sun helpers, and fast 2.5D sky-volume clouds.
+ * global-space-sky - Three.js WebGPU/TSL sky, sun helpers, and fast 2.5D sky-volume clouds.
  *
  * Peer dependency: the host app must resolve `three` and `three/addons/`.
  */
@@ -597,7 +597,7 @@ export class CloudSkyLayer {
   }
 
   init() {
-    if (!this.scene || !this.camera) throw new Error('metaverse-sky: CloudSkyLayer requires `scene` and `camera`');
+    if (!this.scene || !this.camera) throw new Error('global-space-sky: CloudSkyLayer requires `scene` and `camera`');
     if (this._ready) return this;
     this._material = createSkyVolumeCloudMaterial(
       this.params.cloudColor,
@@ -615,7 +615,7 @@ export class CloudSkyLayer {
     // (zero geometry reallocations when changing drawDistance or flying through clouds!).
     const geo = new THREE.SphereGeometry(1, 32, 16);
     this._mesh = new THREE.Mesh(geo, this._material);
-    this._mesh.name = 'metaverse-volumetric-clouds';
+    this._mesh.name = 'global-space-volumetric-clouds';
     this._mesh.position.copy(this.camera.position);
     this._mesh.scale.setScalar(540);
     this._mesh.frustumCulled = false;
@@ -1035,7 +1035,7 @@ export function createAtmosphereSky({
   })();
 
   const sky = new THREE.Mesh(geometry, material);
-  sky.name = 'metaverse-sky-atmosphere-tsl';
+  sky.name = 'global-space-sky-atmosphere-tsl';
   sky.scale.setScalar(scale);
   return sky;
 }
@@ -1104,7 +1104,7 @@ export function createSunBall({
   })();
 
   const sunBall = new THREE.Mesh(geometry, material);
-  sunBall.name = 'metaverse-sky-sun-ball';
+  sunBall.name = 'global-space-sky-sun-ball';
   // Draw after the sky dome; otherwise the sky shader overpaints the mesh.
   sunBall.renderOrder = 998;
   sunBall.userData.distance = distance;
@@ -1277,7 +1277,7 @@ const PRECIP_BOX = { w: 220, h: 140, d: 220 };
 
 export class Precipitation {
   constructor({ scene, camera, sky = null, textures = {} } = {}) {
-    if (!scene || !camera) throw new Error('metaverse-sky: Precipitation requires `scene` and `camera`');
+    if (!scene || !camera) throw new Error('global-space-sky: Precipitation requires `scene` and `camera`');
     this.scene = scene;
     this.camera = camera;
     this.sky = sky;
@@ -1654,7 +1654,7 @@ export class Precipitation {
   }
 }
 
-export class MetaverseSky {
+export class GlobalSpaceSky {
   constructor({
     scene,
     camera,
@@ -1674,8 +1674,8 @@ export class MetaverseSky {
     environmentMaterials = [],
     onSunChange = null,
   } = {}) {
-    if (!scene) throw new Error('metaverse-sky: MetaverseSky requires `scene`');
-    if (!camera) throw new Error('metaverse-sky: MetaverseSky requires `camera`');
+    if (!scene) throw new Error('global-space-sky: GlobalSpaceSky requires `scene`');
+    if (!camera) throw new Error('global-space-sky: GlobalSpaceSky requires `camera`');
 
     this.scene = scene;
     this.camera = camera;

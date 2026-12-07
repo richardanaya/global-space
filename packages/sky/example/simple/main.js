@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MetaverseSky } from 'metaverse-sky';
+import { GlobalSpaceSky } from 'global-space-sky';
 
 const canvas = document.querySelector('canvas');
 
@@ -32,7 +32,7 @@ const ground = new THREE.Mesh(
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-const atmosphere = new MetaverseSky({
+const atmosphere = new GlobalSpaceSky({
   scene,
   camera,
   renderer,

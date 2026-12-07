@@ -1,7 +1,7 @@
 {
-  "name": "metaverse-sky",
+  "name": "global-space-sky",
   "version": "0.2.1",
-  "description": "ES module Three.js sky, atmosphere, sun lighting, and fast 2.5D sky-volume clouds for metaverse scenes",
+  "description": "ES module Three.js sky, atmosphere, sun lighting, and fast 2.5D sky-volume clouds for virtual-world scenes",
   "type": "module",
   "sideEffects": false,
   "author": "Richard Anaya",
@@ -38,7 +38,7 @@
     "sky",
     "clouds",
     "atmosphere",
-    "metaverse",
+    "global-space",
     "webgpu",
     "webgl",
     "tsl",

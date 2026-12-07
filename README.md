@@ -1,4 +1,4 @@
-# Metaverse World
+# Global Space
 
 A virtual world technology.
 

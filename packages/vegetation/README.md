@@ -1,4 +1,4 @@
-# metaverse-vegetation
+# global-space-vegetation
 
 Three.js vegetation rendering for points in space. You provide positions; the library efficiently batches diverse grasses, flowers, understory plants, bushes, broadleaf trees, autumn trees, fir trees, and bamboo into instanced transparent sprite parts.
 
@@ -7,7 +7,7 @@ This package does not assume a terrain implementation. A terrain, navmesh, biome
 ## Install
 
 ```bash
-npm install metaverse-vegetation three
+npm install global-space-vegetation three
 ```
 
 Requires `three` `^0.185.0` with `WebGPURenderer` (`three/webgpu`, which automatically falls back to WebGL2 when WebGPU is unavailable) and `three/tsl`. The module also imports `three/addons/utils/BufferGeometryUtils.js`.
@@ -16,7 +16,7 @@ Requires `three` `^0.185.0` with `WebGPURenderer` (`three/webgpu`, which automat
 
 ```js
 import * as THREE from 'three/webgpu';
-import { VegetationLayer } from 'metaverse-vegetation';
+import { VegetationLayer } from 'global-space-vegetation';
 
 const renderer = new THREE.WebGPURenderer({ antialias: true });
 await renderer.init();
@@ -76,7 +76,7 @@ type VegetationPoint = {
 Use your own placement code, or start with the included helpers.
 
 ```js
-import { createVegetationPoints, createVegetationPointsFromHeightMap } from 'metaverse-vegetation';
+import { createVegetationPoints, createVegetationPointsFromHeightMap } from 'global-space-vegetation';
 
 const meadow = createVegetationPoints({
   count: 2000,
@@ -180,7 +180,7 @@ new VegetationLayer({
 Kinds define which sprite parts are built at each point. Each role is instanced and batched across all matching points.
 
 ```js
-import { VegetationLayer, VEGETATION_KINDS } from 'metaverse-vegetation';
+import { VegetationLayer, VEGETATION_KINDS } from 'global-space-vegetation';
 
 const kinds = {
   ...VEGETATION_KINDS,
@@ -209,7 +209,7 @@ new VegetationLayer({ scene, points, kinds }).init();
 ## Demo
 
 ```bash
-cd metaverse-vegetation
+cd global-space-vegetation
 python3 -m http.server 8080
 ```
 

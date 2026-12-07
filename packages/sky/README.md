@@ -1,11 +1,11 @@
-# metaverse-sky
+# global-space-sky
 
 Three.js WebGPU/TSL sky and atmosphere library with an analytic atmospheric dome, sun helpers, IBL intensity syncing, fast 2.5D sky-volume clouds, precipitation (rain/snow/hail), and an optional sky editor panel.
 
 ## Install
 
 ```bash
-npm install metaverse-sky three
+npm install global-space-sky three
 ```
 
 Requires `three` >= 0.160 as a peer dependency. Rendering uses Three.js Shading Language (TSL), so apps should use `WebGPURenderer` from `three/webgpu`.
@@ -20,7 +20,7 @@ Requires `three` >= 0.160 as a peer dependency. Rendering uses Three.js Shading 
     "three/webgpu": "https://cdn.jsdelivr.net/npm/three/build/three.webgpu.js",
     "three/tsl": "https://cdn.jsdelivr.net/npm/three/build/three.tsl.js",
     "three/addons/": "https://cdn.jsdelivr.net/npm/three/examples/jsm/",
-    "metaverse-sky": "https://cdn.jsdelivr.net/npm/metaverse-sky/index.js"
+    "global-space-sky": "https://cdn.jsdelivr.net/npm/global-space-sky/index.js"
   }
 }
 </script>
@@ -30,7 +30,7 @@ Requires `three` >= 0.160 as a peer dependency. Rendering uses Three.js Shading 
 
 ```js
 import * as THREE from 'three/webgpu';
-import { MetaverseSky } from 'metaverse-sky';
+import { GlobalSpaceSky } from 'global-space-sky';
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 900);
@@ -42,7 +42,7 @@ renderer.toneMappingExposure = 0.6;
 const sun = new THREE.DirectionalLight(0xffffff, 2);
 scene.add(sun);
 
-const sky = new MetaverseSky({ scene, camera, renderer, light: sun, clouds: true });
+const sky = new GlobalSpaceSky({ scene, camera, renderer, light: sun, clouds: true });
 
 function animate(dt) {
   sky.update(dt);
@@ -52,12 +52,12 @@ function animate(dt) {
 
 ## API
 
-### `MetaverseSky`
+### `GlobalSpaceSky`
 
 The main facade. Owns the sky, clouds, precipitation, sun state, and IBL syncing.
 
 ```js
-const sky = new MetaverseSky({
+const sky = new GlobalSpaceSky({
   scene,          // required
   camera,         // required
   renderer,       // recommended (for exposure control)
@@ -66,9 +66,9 @@ const sky = new MetaverseSky({
   precipitation: true,  // enable precipitation system (default: false)
   precipitationOptions: {
     textures: {   // sprite textures for each precip type
-      snow: 'metaverse-sky/textures/snowflake.png',
-      hail: 'metaverse-sky/textures/hailstone.png',
-      rain: 'metaverse-sky/textures/raindrop.png',
+      snow: 'global-space-sky/textures/snowflake.png',
+      hail: 'global-space-sky/textures/hailstone.png',
+      rain: 'global-space-sky/textures/raindrop.png',
     },
   },
 });
@@ -132,7 +132,7 @@ sky.dispose();          // cleanup
 
 | Export | Purpose |
 |--------|---------|
-| `MetaverseSky` | Facade: sky + clouds + precipitation + sun + IBL |
+| `GlobalSpaceSky` | Facade: sky + clouds + precipitation + sun + IBL |
 | `CloudSkyLayer` | Fast procedural 2.5D sky-volume cloud layer |
 | `Precipitation` | Particle-based rain/snow/hail with wind response |
 | `SkyEditor` | DOM panel for live-tweaking all settings |
@@ -145,7 +145,7 @@ sky.dispose();          // cleanup
 ## Examples
 
 ```bash
-cd metaverse-sky
+cd global-space-sky
 python3 -m http.server 8080
 ```
 

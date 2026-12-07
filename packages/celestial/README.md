@@ -1,9 +1,9 @@
-# metaverse-celestial
+# global-space-celestial
 
-Shader-based moon, planets, and stars for Three.js metaverse skies.
+Shader-based moon, planets, and stars for Three.js world skies.
 
 ```js
-import { CelestialBodies } from 'metaverse-celestial';
+import { CelestialBodies } from 'global-space-celestial';
 
 const celestials = new CelestialBodies({ scene, camera }).init();
 

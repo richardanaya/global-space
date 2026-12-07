@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { VegetationLayer, createVegetationPoints } from 'metaverse-vegetation';
+import { VegetationLayer, createVegetationPoints } from 'global-space-vegetation';
 
 const canvas = document.querySelector('canvas');
 const status = document.querySelector('#status');

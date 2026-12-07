@@ -1,5 +1,5 @@
 // PlayerController — AAA physics-based third-person character controller that walks,
-// jumps, and flies a metaverse-avatar across a metaverse-terrain heightfield.
+// jumps, and flies a global-space-avatar across a global-space-terrain heightfield.
 //
 // Keybindings (unchanged):
 //   W A S D / arrows   move + turn        Shift    run / sprint / flight boost (hold)
@@ -20,7 +20,7 @@
 
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { initGltfAnim, getGltfClip } from 'metaverse-avatar';
+import { initGltfAnim, getGltfClip } from 'global-space-avatar';
 
 const LOCO_GLB = new URL('./packages/avatar/anims/Scientist_Female.glb', import.meta.url).href;
 const LOCO_ANIMS = {

@@ -8,7 +8,7 @@
 // everyone sees everyone else. Player pose + locomotion clip are synced at ~20 Hz.
 
 import * as THREE from 'three';
-import { Avatar, initGltfAnim, getGltfClip } from 'metaverse-avatar';
+import { Avatar, initGltfAnim, getGltfClip } from 'global-space-avatar';
 import { resolveAgentName } from './agentName.js';
 import { showPanel, hidePanel } from './panelFade.js';
 
@@ -157,7 +157,7 @@ export class MultiplayerManager {
     const offerId = crypto.randomUUID();
     const peerId = crypto.randomUUID();
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-    const dc = pc.createDataChannel('metaverse', { ordered: true });
+    const dc = pc.createDataChannel('global-space', { ordered: true });
 
     this.pendingOffers.set(offerId, { pc, peerId });
     this._registerPeer(peerId, pc, dc, { isPending: true });

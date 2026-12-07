@@ -532,5 +532,5 @@ app.get('/viseme/:name', (req, res) => {
 // at /examples/mcp/.
 app.use(express.static(ROOT));
 
-console.log(`metaverse-avatar MCP example  http://localhost:${PORT}/examples/mcp/`);
+console.log(`global-space-avatar MCP example  http://localhost:${PORT}/examples/mcp/`);
 console.log(`  MCP    http://localhost:${PORT}/mcp  (no auth)`);

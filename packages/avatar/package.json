@@ -1,5 +1,5 @@
 {
-  "name": "metaverse-avatar",
+  "name": "global-space-avatar",
   "version": "0.2.0",
   "description": "A self-contained, independently-controllable three.js avatar (RuthAndRoth Ruth2) with shape sliders, BVH/glTF animation, PBR materials, physics, lip-sync, blinking, and attachments — one class, new Avatar().",
   "type": "module",

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { VegetationLayer, createVegetationPoints } from 'metaverse-vegetation';
+import { VegetationLayer, createVegetationPoints } from 'global-space-vegetation';
 
 const REGION_SIZE = 256;
 const SAMPLES = 257;
@@ -8,7 +8,7 @@ const WATER_LEVEL = 21.5;
 const TEXTURE_HEIGHTS = { sandMax: 22.5, grassStart: 22.5, grassEnd: 30, rockStart: 30, snowStart: 36 };
 const SEED = 42;
 
-// --- tiny value-noise heightmap so the example runs without metaverse-terrain ---
+// --- tiny value-noise heightmap so the example runs without global-space-terrain ---
 function mulberry32(seed) {
   return function random() {
     let t = (seed += 0x6d2b79f5);

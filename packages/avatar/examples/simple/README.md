@@ -1,6 +1,6 @@
 # Simple example
 
-The smallest way to put a **metaverse-avatar** into a three.js scene and walk it
+The smallest way to put a **global-space-avatar** into a three.js scene and walk it
 around. One HTML file, no build step.
 
 ## Run

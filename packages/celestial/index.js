@@ -1,4 +1,4 @@
-// metaverse-celestial — AAA WebGPU / WebGL2 TSL Celestial Layer.
+// global-space-celestial — AAA WebGPU / WebGL2 TSL Celestial Layer.
 //
 // Combines one-time CPU-baked procedural astronomical atlases (512x256 lunar
 // maria/craters/Tycho-rays/relief-normals + 512x128 galactic Milky Way with

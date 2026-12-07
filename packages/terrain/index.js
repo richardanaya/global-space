@@ -1,16 +1,16 @@
 /**
- * metaverse-terrain — TerrainRegion library
+ * global-space-terrain — TerrainRegion library
  *
  * Peer dependency: the host app must resolve the bare specifier `three`:
  *
- *   npm install metaverse-terrain three
+ *   npm install global-space-terrain three
  *   import * as THREE from 'three/webgpu';
  *
  * CDN import map example:
  *   "three": "https://cdn.jsdelivr.net/npm/three/build/three.module.js",
  *   "three/webgpu": "https://cdn.jsdelivr.net/npm/three/build/three.webgpu.js",
  *   "three/tsl": "https://cdn.jsdelivr.net/npm/three/build/three.tsl.js",
- *   "metaverse-terrain": "https://cdn.jsdelivr.net/npm/metaverse-terrain/index.js"
+ *   "global-space-terrain": "https://cdn.jsdelivr.net/npm/global-space-terrain/index.js"
  */
 
 import * as THREE from 'three/webgpu';
@@ -77,7 +77,7 @@ function samplesForRegionSize(regionSize, sampleSpacing = DEFAULT_SAMPLE_SPACING
 function inferSamplesFromHeightMap(heightMap) {
   const samples = Math.sqrt(heightMap.length);
   if (!Number.isInteger(samples)) {
-    throw new Error('metaverse-terrain: heightMap length must be a square number');
+    throw new Error('global-space-terrain: heightMap length must be a square number');
   }
   return samples;
 }
@@ -167,12 +167,12 @@ function createValueNoise(seed) {
 
 function requireTextures(textures) {
   if (!textures) {
-    throw new Error('metaverse-terrain: `textures` is required (sand, grass, rock, snow, water)');
+    throw new Error('global-space-terrain: `textures` is required (sand, grass, rock, snow, water)');
   }
 
   for (const layer of TERRAIN_TEXTURE_LAYERS) {
     if (textures[layer] == null) {
-      throw new Error(`metaverse-terrain: textures.${layer} is required`);
+      throw new Error(`global-space-terrain: textures.${layer} is required`);
     }
   }
 
@@ -2007,7 +2007,7 @@ export class TerrainRegion {
 
     this.heightMap = options.heightMap ?? new Float32Array(this.samples * this.samples);
     if (this.heightMap.length !== this.samples * this.samples) {
-      throw new Error('metaverse-terrain: heightMap length must match samples * samples');
+      throw new Error('global-space-terrain: heightMap length must match samples * samples');
     }
 
     this.brush = {

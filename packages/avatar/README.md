@@ -1,12 +1,12 @@
 > **Dedication.** This project exists because of the immense work of the
 > [RuthAndRoth/Ruth](https://github.com/RuthAndRoth/Ruth) contributors — an
 > open-source mesh avatar built over years of rigging, fitting, testing, and
-> community iteration. *metaverse-avatar* is a small effort on top of that foundation
+> community iteration. *global-space-avatar* is a small effort on top of that foundation
 > made possible by a certain place and time with AI; the credit belongs mostly to those artists.
 
 <img width="2338" height="1511" alt="image" src="https://github.com/user-attachments/assets/c8071c73-6a64-4a65-8c87-b57dbea07995" />
 
-# metaverse-avatar
+# global-space-avatar
 
 A reusable three.js avatar library for the [RuthAndRoth](https://github.com/RuthAndRoth/Ruth)
 **Ruth2 RC3** open-source mesh avatar — one `Avatar` class with shape sliders,
@@ -71,7 +71,7 @@ app's single THREE instance. `index.js` is the package entry
 (`main` / `module` / `exports`).
 
 ```js
-import { Avatar } from 'metaverse-avatar'; // or './index.js' without a bundler
+import { Avatar } from 'global-space-avatar'; // or './index.js' without a bundler
 ```
 
 ### What an `Avatar` can do — at a glance
@@ -170,7 +170,7 @@ facades for the common actions:
 avatar.setBlinking(true);                       // start idle blinking
 await avatar.speak('/clip.mp3', '/clip.json');  // speak + lip-sync
 avatar.setLookAt({ enabled: true, x: 1, y: 1.5, z: 2 }); // gaze at a point
-avatar.attachBuiltin('Sword', 'mWristRight', createSword); // createSword is a metaverse-avatar export
+avatar.attachBuiltin('Sword', 'mWristRight', createSword); // createSword is a global-space-avatar export
 ```
 
 ### 4. Moving the avatar around (locomotion)
@@ -223,7 +223,7 @@ avatar.setTextured(false);            // drop to flat material
 ### 6. Animation
 
 ```js
-import { loadBVH, retargetToRuth } from 'metaverse-avatar';
+import { loadBVH, retargetToRuth } from 'global-space-avatar';
 
 // loadBVH takes any URL/path your app serves the clip from; the package bundles
 // a few sample clips under anims/ (serve them, or point at your own).

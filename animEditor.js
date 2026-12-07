@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { partForBone } from 'metaverse-avatar';
+import { partForBone } from 'global-space-avatar';
 
 // In-app BVH animation editor.
 //

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { TerrainRegion, bindTerrainPainting, bindTextureDrop, loadPBRTextureSet } from 'metaverse-terrain';
+import { TerrainRegion, bindTerrainPainting, bindTextureDrop, loadPBRTextureSet } from 'global-space-terrain';
 import { setupPBREnvironment } from '../shared/environment.js';
 import { TEXTURE_URLS, PBR_TEXTURE_URLS } from '../shared/textures.js';
 

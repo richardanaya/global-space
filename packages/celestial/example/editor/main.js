@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CelestialBodies } from 'metaverse-celestial';
+import { CelestialBodies } from 'global-space-celestial';
 
 const canvas = document.querySelector('#scene');
 const scene = new THREE.Scene();

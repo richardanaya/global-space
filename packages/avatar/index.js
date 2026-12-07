@@ -1,4 +1,4 @@
-// metaverse-avatar — public library entry point.
+// global-space-avatar — public library entry point.
 //
 // The whole avatar is a single class: `new Avatar()` builds a self-contained,
 // independently-controllable figure (skeleton, materials, animation, physics,
@@ -8,7 +8,7 @@
 // under a bundler), so avatars use Three's WebGPU renderer path with WebGL
 // fallback support and share one THREE instance.
 //
-//   import { Avatar } from 'metaverse-avatar';
+//   import { Avatar } from 'global-space-avatar';
 //   const avatar = await new Avatar().load('models/'); // basePath is required
 //   scene.add(avatar.group);
 //   // each frame: avatar.update(dt)

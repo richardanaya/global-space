@@ -1,5 +1,5 @@
 /**
- * metaverse-vegetation — First-Principles AAA 3D Botanical Vegetation Layer for Three.js WebGPU/TSL.
+ * global-space-vegetation — First-Principles AAA 3D Botanical Vegetation Layer for Three.js WebGPU/TSL.
  *
  * Designed from first principles for WebGPU & WebGL2 performance and photorealism:
  *   - 100% opaque real 3D procedural botanical geometry (arched tapered grass
@@ -622,7 +622,7 @@ export function createVegetationPointsFromHeightMap({
   filter = null,
 } = {}) {
   if (!heightMap || !samples || !regionSize) {
-    throw new Error('metaverse-vegetation: heightMap, samples, and regionSize are required');
+    throw new Error('global-space-vegetation: heightMap, samples, and regionSize are required');
   }
   const half = regionSize / 2;
   const maxIdx = samples - 1;

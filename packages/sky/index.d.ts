@@ -173,7 +173,7 @@ export class CloudSkyLayer {
 }
 
 
-export interface MetaverseSkyOptions {
+export interface GlobalSpaceSkyOptions {
   scene: THREE.Scene;
   camera: THREE.Camera;
   renderer?: THREE.WebGLRenderer | null;
@@ -199,7 +199,7 @@ export interface MetaverseSkyOptions {
   onSunChange?: ((direction: THREE.Vector3) => void) | null;
 }
 
-export class MetaverseSky {
+export class GlobalSpaceSky {
   scene: THREE.Scene;
   camera: THREE.Camera;
   renderer: THREE.WebGLRenderer | null;
@@ -213,7 +213,7 @@ export class MetaverseSky {
   envIntensityMin: number;
   envIntensityMax: number;
   environmentMaterials: THREE.Material[];
-  constructor(options: MetaverseSkyOptions);
+  constructor(options: GlobalSpaceSkyOptions);
 
   setSun(elevation?: number, azimuth?: number): this;
   setSunDirection(direction: THREE.Vector3 | [number, number, number]): this;

@@ -1,11 +1,13 @@
 // WorldIO — headless JSON import / export engine for high-level world entities
 // (terrain, atmosphere, objects/blocks, and avatars), exposed via WebMCP.
 
-import { Avatar, initGltfAnim, getGltfClip, PBR_CHANNELS } from 'metaverse-avatar';
-import { TERRAIN_TEXTURE_LAYERS } from 'metaverse-terrain';
+import { Avatar, initGltfAnim, getGltfClip, PBR_CHANNELS } from 'global-space-avatar';
+import { TERRAIN_TEXTURE_LAYERS } from 'global-space-terrain';
 import { avatarEntityKey, parseAvatarEntityKey } from './agentName.js';
 
-const FORMAT = 'metaverse-world';
+const FORMAT = 'global-space';
+// Worlds exported before the rename still carry this tag; keep importing them.
+const LEGACY_FORMATS = new Set(['metaverse-world']);
 // v1: blocks stored in world (Y-up) coordinates.
 // v2: blocks stored in the Z-up authoring frame (z = height). v1 files are
 //     auto-converted on import via BlockSummoner.importState({ worldToZUp }).
@@ -61,7 +63,7 @@ function sanitizeFilename(name) {
 }
 
 function isWorldFile(data) {
-  return data && data.format === FORMAT && typeof data.entities === 'object';
+  return data && (data.format === FORMAT || LEGACY_FORMATS.has(data.format)) && typeof data.entities === 'object';
 }
 
 // ---- WorldIO (headless) -------------------------------------------------
@@ -443,7 +445,7 @@ export class WorldIO {
 
   async importWorldData(rawData, keys = null) {
     const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
-    if (!isWorldFile(parsed)) throw new Error('Invalid metaverse-world JSON payload');
+    if (!isWorldFile(parsed)) throw new Error('Invalid global-space JSON payload');
 
     const { entities } = parsed;
     const avatars = this._avatarsFromFile(parsed);

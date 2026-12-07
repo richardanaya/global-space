@@ -1,7 +1,7 @@
 <img width="2879" height="1594" alt="image" src="https://github.com/user-attachments/assets/b25e75f0-dd80-451d-a99a-644819dbfb71" />
 
 
-# metaverse-terrain
+# global-space-terrain
 
 Three.js terrain library with PBR texture blending, animated water, and heightmap brush editing.
 
@@ -12,20 +12,20 @@ Three.js terrain library with PBR texture blending, animated water, and heightma
 **npm**
 
 ```bash
-npm install metaverse-terrain three
+npm install global-space-terrain three
 ```
 
 Requires `three` >= 0.160 as a peer dependency. The runtime uses Three.js Shading Language (TSL), so host apps must use `WebGPURenderer` from `three/webgpu` (with Three's WebGL fallback where available). Use with Vite, Webpack, or any bundler — no import map needed.
 
 **jsDelivr**
 
-No install step. Load from [cdn.jsdelivr.net/npm/metaverse-terrain](https://cdn.jsdelivr.net/npm/metaverse-terrain/) in the browser using an import map (see below).
+No install step. Load from [cdn.jsdelivr.net/npm/global-space-terrain](https://cdn.jsdelivr.net/npm/global-space-terrain/) in the browser using an import map (see below).
 
 ---
 
 ## Using with jsDelivr
 
-Browsers cannot resolve bare imports like `'metaverse-terrain'` on their own. Add an **import map** in your HTML, then load your app in a **`<script type="module">`**.
+Browsers cannot resolve bare imports like `'global-space-terrain'` on their own. Add an **import map** in your HTML, then load your app in a **`<script type="module">`**.
 
 ```html
 <!doctype html>
@@ -38,7 +38,7 @@ Browsers cannot resolve bare imports like `'metaverse-terrain'` on their own. Ad
           "three": "https://cdn.jsdelivr.net/npm/three/build/three.module.js",
           "three/webgpu": "https://cdn.jsdelivr.net/npm/three/build/three.webgpu.js",
           "three/tsl": "https://cdn.jsdelivr.net/npm/three/build/three.tsl.js",
-          "metaverse-terrain": "https://cdn.jsdelivr.net/npm/metaverse-terrain/index.js"
+          "global-space-terrain": "https://cdn.jsdelivr.net/npm/global-space-terrain/index.js"
         }
       }
     </script>
@@ -46,7 +46,7 @@ Browsers cannot resolve bare imports like `'metaverse-terrain'` on their own. Ad
   <body>
     <script type="module">
       import * as THREE from 'three/webgpu';
-      import { TerrainRegion } from 'metaverse-terrain';
+      import { TerrainRegion } from 'global-space-terrain';
 
       // your app here
     </script>
@@ -61,7 +61,7 @@ Serve over HTTP (not `file://`). The snippets below go inside that `<script type
 Provide all five layers: `sand`, `grass`, `rock`, `snow`, `water`. Reference PNGs are on jsDelivr:
 
 ```js
-const TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/metaverse-terrain/texture';
+const TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/global-space-terrain/texture';
 
 const textures = {
   sand: `${TEXTURE_BASE}/terrain-sand.png`,
@@ -114,7 +114,7 @@ const pbrTextures = {
 `loadPBRTextureSet()` loads the maps and packs metallic, roughness, and AO into a single MRAO texture per layer:
 
 ```js
-import { TerrainRegion, loadPBRTextureSet } from 'metaverse-terrain';
+import { TerrainRegion, loadPBRTextureSet } from 'global-space-terrain';
 
 const packedPBR = await loadPBRTextureSet(pbrTextures);
 
@@ -141,7 +141,7 @@ For best results with `WebGPURenderer`, set `scene.environment` from an equirect
           "three": "https://cdn.jsdelivr.net/npm/three/build/three.module.js",
           "three/webgpu": "https://cdn.jsdelivr.net/npm/three/build/three.webgpu.js",
           "three/tsl": "https://cdn.jsdelivr.net/npm/three/build/three.tsl.js",
-          "metaverse-terrain": "https://cdn.jsdelivr.net/npm/metaverse-terrain/index.js"
+          "global-space-terrain": "https://cdn.jsdelivr.net/npm/global-space-terrain/index.js"
         }
       }
     </script>
@@ -150,9 +150,9 @@ For best results with `WebGPURenderer`, set `scene.environment` from an equirect
   <body>
     <script type="module">
       import * as THREE from 'three/webgpu';
-      import { TerrainRegion } from 'metaverse-terrain';
+      import { TerrainRegion } from 'global-space-terrain';
 
-      const TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/metaverse-terrain/texture';
+      const TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/global-space-terrain/texture';
       const textures = {
         sand: `${TEXTURE_BASE}/terrain-sand.png`,
         grass: `${TEXTURE_BASE}/terrain-grass.png`,
@@ -193,9 +193,9 @@ For best results with `WebGPURenderer`, set `scene.environment` from an equirect
 The library does not handle pointer events. Raycast the terrain, then call `paintAt`:
 
 ```js
-import { TerrainRegion, getTerrainHitFromPointer } from 'metaverse-terrain';
+import { TerrainRegion, getTerrainHitFromPointer } from 'global-space-terrain';
 
-const TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/metaverse-terrain/texture';
+const TEXTURE_BASE = 'https://cdn.jsdelivr.net/npm/global-space-terrain/texture';
 const textures = { /* sand, grass, rock, snow, water — see above */ };
 
 const raycaster = new THREE.Raycaster();
@@ -233,7 +233,7 @@ canvas.addEventListener('pointerup', () => {
 ### Configuration
 
 ```js
-import { TerrainRegion } from 'metaverse-terrain';
+import { TerrainRegion } from 'global-space-terrain';
 
 const region = new TerrainRegion({
   textures,
@@ -252,7 +252,7 @@ region.downloadHeightmap();
 ### Optional DOM helpers
 
 ```js
-import { bindTerrainPainting, bindTextureDrop } from 'metaverse-terrain';
+import { bindTerrainPainting, bindTextureDrop } from 'global-space-terrain';
 
 bindTerrainPainting(region, { domElement: canvas, camera, raycaster, pointer });
 bindTextureDrop(region); // needs [data-texture-drop="grass"] elements in HTML
@@ -264,16 +264,16 @@ bindTextureDrop(region); // needs [data-texture-drop="grass"] elements in HTML
 
 ```js
 import * as THREE from 'three/webgpu';
-import { TerrainRegion, loadPBRTextureSet } from 'metaverse-terrain';
-import sand from 'metaverse-terrain/texture/terrain-sand.png';
-import grass from 'metaverse-terrain/texture/terrain-grass.png';
-import rock from 'metaverse-terrain/texture/terrain-rock.png';
-import snow from 'metaverse-terrain/texture/terrain-snow.png';
-import water from 'metaverse-terrain/texture/terrain-water.png';
-import sandMetal from 'metaverse-terrain/texture/terrain-sand_metal.png';
-import sandRoughness from 'metaverse-terrain/texture/terrain-sand_roughness.png';
-import sandNormal from 'metaverse-terrain/texture/terrain-sand_normal.png';
-import sandAO from 'metaverse-terrain/texture/terrain-sand_ao.png';
+import { TerrainRegion, loadPBRTextureSet } from 'global-space-terrain';
+import sand from 'global-space-terrain/texture/terrain-sand.png';
+import grass from 'global-space-terrain/texture/terrain-grass.png';
+import rock from 'global-space-terrain/texture/terrain-rock.png';
+import snow from 'global-space-terrain/texture/terrain-snow.png';
+import water from 'global-space-terrain/texture/terrain-water.png';
+import sandMetal from 'global-space-terrain/texture/terrain-sand_metal.png';
+import sandRoughness from 'global-space-terrain/texture/terrain-sand_roughness.png';
+import sandNormal from 'global-space-terrain/texture/terrain-sand_normal.png';
+import sandAO from 'global-space-terrain/texture/terrain-sand_ao.png';
 // ... same pattern for grass, rock, snow, water
 
 const pbrTextures = await loadPBRTextureSet({
@@ -331,7 +331,7 @@ TypeScript types ship in `index.d.ts`.
 
 ```bash
 git clone https://github.com/richardanaya/metaverse-terrain.git
-cd metaverse-terrain
+cd global-space-terrain
 python3 -m http.server 8080
 ```
 

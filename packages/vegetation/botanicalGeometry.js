@@ -1,4 +1,4 @@
-// First-principles procedural 3D botanical geometry builders for metaverse-vegetation.
+// First-principles procedural 3D botanical geometry builders for global-space-vegetation.
 //
 // Zero alpha-test sprite cards, zero transparent overdraw, zero mipmap shimmer:
 // every species is real 3D geometry with:

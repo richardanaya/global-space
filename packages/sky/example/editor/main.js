@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MetaverseSky, DEFAULT_CLOUD_SETTINGS } from 'metaverse-sky';
+import { GlobalSpaceSky, DEFAULT_CLOUD_SETTINGS } from 'global-space-sky';
 
 const canvas = document.querySelector('#scene');
 const fpsValue = document.querySelector('#fps-value');
@@ -93,7 +93,7 @@ ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
 // A few reference objects so the sky lighting has something to read against.
-const sky = new MetaverseSky({
+const sky = new GlobalSpaceSky({
   scene,
   camera,
   renderer,
