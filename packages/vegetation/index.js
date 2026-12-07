@@ -77,7 +77,7 @@ export const VEGETATION_KINDS = Object.freeze({
     scale: [0.80, 1.38],
     windScale: 1.0,
     interactorScale: 1.0,
-    cullRange: [44, 82],
+    cullRange: [24, 50],
     castShadow: false,
   },
   meadowGrass: {
@@ -87,7 +87,7 @@ export const VEGETATION_KINDS = Object.freeze({
     scale: [0.85, 1.48],
     windScale: 1.15,
     interactorScale: 1.0,
-    cullRange: [48, 88],
+    cullRange: [26, 54],
     castShadow: false,
   },
   dryGrass: {
@@ -97,7 +97,7 @@ export const VEGETATION_KINDS = Object.freeze({
     scale: [0.82, 1.42],
     windScale: 1.25,
     interactorScale: 1.0,
-    cullRange: [52, 94],
+    cullRange: [28, 58],
     castShadow: false,
   },
   fern: {
@@ -107,40 +107,40 @@ export const VEGETATION_KINDS = Object.freeze({
     scale: [0.80, 1.42],
     windScale: 0.72,
     interactorScale: 0.82,
-    cullRange: [58, 102],
+    cullRange: [34, 66],
     castShadow: false,
   },
   flower: {
     label: 'flowers',
     category: 'flower',
     color: 0xdde8c8,
-    accent: 0xffd858,
+    accent: 0xf2cf58,
     scale: [0.82, 1.28],
     windScale: 1.12,
     interactorScale: 1.0,
-    cullRange: [36, 68],
+    cullRange: [18, 36],
     castShadow: false,
   },
   whiteFlower: {
     label: 'white flowers',
     category: 'flower',
     color: 0xdde8c8,
-    accent: 0xf7f8fc,
+    accent: 0xeaece8,
     scale: [0.80, 1.25],
     windScale: 1.12,
     interactorScale: 1.0,
-    cullRange: [36, 68],
+    cullRange: [18, 36],
     castShadow: false,
   },
   purpleFlower: {
     label: 'purple flowers',
     category: 'flower',
     color: 0xd8e6c6,
-    accent: 0xa684ff,
+    accent: 0xa488e8,
     scale: [0.78, 1.24],
     windScale: 1.10,
     interactorScale: 1.0,
-    cullRange: [36, 68],
+    cullRange: [18, 36],
     castShadow: false,
   },
   bush: {
@@ -150,7 +150,7 @@ export const VEGETATION_KINDS = Object.freeze({
     scale: [0.85, 1.48],
     windScale: 0.28,
     interactorScale: 0.24,
-    cullRange: [135, 195],
+    cullRange: [88, 145],
     castShadow: true,
   },
   shrub: {
@@ -160,18 +160,18 @@ export const VEGETATION_KINDS = Object.freeze({
     scale: [0.80, 1.42],
     windScale: 0.26,
     interactorScale: 0.22,
-    cullRange: [135, 195],
+    cullRange: [88, 145],
     castShadow: true,
   },
   berryBush: {
     label: 'berry bushes',
     category: 'shrub',
     color: 0xd6e2ca,
-    accent: 0xd4362c,
+    accent: 0xd4382c,
     scale: [0.78, 1.32],
     windScale: 0.26,
     interactorScale: 0.22,
-    cullRange: [135, 195],
+    cullRange: [88, 145],
     castShadow: true,
   },
   tree: {
@@ -239,9 +239,9 @@ export const DEFAULT_VEGETATION_OPTIONS = Object.freeze({
   windDirection: [1, 0.3],
   windSpeed: 0.08,
   material: {
-    roughness: 0.82,
+    roughness: 0.94,
     metalness: 0,
-    envMapIntensity: 0.65,
+    envMapIntensity: 0.14,
   },
   textureFiltering: 'cutout',
 });
@@ -369,9 +369,9 @@ function createBotanicalMaterial({
     transparent: false,
     depthWrite: true,
     depthTest: true,
-    roughness: materialOptions.roughness ?? 0.82,
-    metalness: materialOptions.metalness ?? 0.0,
-    envMapIntensity: materialOptions.envMapIntensity ?? 0.65,
+    roughness: materialOptions.roughness ?? 0.94,
+    metalness: 0.0,
+    envMapIntensity: materialOptions.envMapIntensity ?? 0.14,
     side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
   });
 
@@ -385,18 +385,13 @@ function createBotanicalMaterial({
   // InstancedMesh transforms positionLocal to world/group space BEFORE material.positionNode.
   const relPos = positionLocal.sub(aOrigin);
 
-  // Smooth GPU distance LOD + sub-pixel anti-aliasing:
-  // Gently thickens XZ width at mid-distance while sinking height smoothly into
-  // the matching terrain turf so distant blades NEVER strobe as sub-pixel sparkles!
+  // Smooth GPU distance LOD collapse + calm distance falloff:
+  // Keeps foliage razor-sharp in the near/midground while smoothly sinking tiny
+  // blades into the matching terrain turf before they ever shrink sub-pixel!
   const camDist = length(aOrigin.sub(cameraPosition));
   const distScale = oneMinus(smoothstep(float(cullStart), float(cullEnd), camDist));
-  const farCalm = smoothstep(float(18.0), float(52.0), camDist);
-  const aaWidthBoost = mix(float(1.0), float(1.75), smoothstep(float(16.0), float(cullStart), camDist));
-  const scaledRel = vec3(
-    relPos.x.mul(distScale).mul(aaWidthBoost),
-    relPos.y.mul(distScale),
-    relPos.z.mul(distScale).mul(aaWidthBoost),
-  );
+  const farCalm = smoothstep(float(12.0), float(34.0), camDist);
+  const scaledRel = relPos.mul(distScale);
 
   // --- Traveling 2-Layer Ghost-of-Tsushima Wind Gust Waves ---
   const windDir = normalize(uniforms.uWindDirection);
@@ -466,43 +461,46 @@ function createBotanicalMaterial({
     .mul(0.16)
     .mul(tintMask);
 
-  // Soft half-Lambert foliage wrap light keeps backfaces lush & sunlit (never charcoal!).
-  const wrapNdotL = saturate(dot(normalize(normalWorld), sunDir).mul(0.5).add(0.5));
-  const foliageLift = mix(float(0.88), float(1.24), wrapNdotL);
+  // Stable upward-biased half-Lambert foliage shading (eliminates double-sided
+  // edge-on normal flip strobing on swaying blades!).
+  const stableNormal = normalize(mix(normalWorld, vec3(0.0, 1.0, 0.0), 0.72));
+  const wrapNdotL = saturate(dot(stableNormal, sunDir).mul(0.5).add(0.5));
+  const foliageLift = mix(float(0.88), float(1.18), wrapNdotL);
 
-  const finalAlbedo = vColor.mul(macroTint).mul(rootAO).mul(foliageLift).add(vec3(0.16, 0.22, 0.06).mul(windSheen));
+  const finalAlbedo = vColor.mul(macroTint).mul(rootAO).mul(foliageLift).add(vec3(0.14, 0.19, 0.05).mul(windSheen));
   material.colorNode = finalAlbedo;
 
-  // Waxy botanical cuticle roughness up close -> 100% matte at distance (ZERO specular firefly sparkles!).
-  const nearRough = mix(float(0.92), float(0.64), heightFrac.mul(sssWeight));
-  material.roughnessNode = mix(nearRough, float(0.96), farCalm);
+  // Matte botanical foliage roughness: completely eliminates HDRI studio softbox
+  // specular firefly sparkles on thin swaying triangles!
+  const nearRough = mix(float(0.95), float(0.86), heightFrac.mul(sssWeight));
+  material.roughnessNode = mix(nearRough, float(0.98), farCalm);
 
   // --- Physical Backlit Subsurface Translucency (Sun + Sunset + Moonlight!) ---
-  // Attenuates smoothly with distance so far sub-pixel blades never sparkle!
-  const sssDistFade = oneMinus(farCalm.mul(0.85));
+  // Smoothly fades beyond 30m so distant grass blends seamlessly with terrain with ZERO sparkles!
+  const sssDistFade = oneMinus(farCalm);
   const V = normalize(cameraPosition.sub(positionWorld));
-  const sunBack = pow(saturate(dot(V, sunDir.negate())), 3.0);
-  const sunRim = saturate(dot(V, sunDir.negate()).mul(0.5).add(0.5)).mul(0.32);
-  const sssSunHue = mix(vec3(0.42, 0.72, 0.14), vec3(1.05, 0.48, 0.12), sunset);
+  const sunBack = pow(saturate(dot(V, sunDir.negate())), 3.2);
+  const sunRim = saturate(dot(V, sunDir.negate()).mul(0.5).add(0.5)).mul(0.24);
+  const sssSunHue = mix(vec3(0.38, 0.66, 0.14), vec3(0.95, 0.44, 0.10), sunset);
   const sunTrans = sssSunHue
-    .mul(sunBack.mul(0.95).add(sunRim))
+    .mul(sunBack.mul(0.85).add(sunRim))
     .mul(sssWeight)
     .mul(heightFrac)
     .mul(daylight)
     .mul(sssDistFade)
-    .mul(0.48);
+    .mul(0.38);
 
   // Nocturnal moonlit silver-blue rim translucency!
   const moonDir = normalize(uniforms.uMoonDirection);
-  const moonBack = pow(saturate(dot(V, moonDir.negate())), 2.8);
-  const moonTrans = vec3(0.28, 0.42, 0.68)
-    .mul(moonBack.mul(0.75).add(0.12))
+  const moonBack = pow(saturate(dot(V, moonDir.negate())), 3.0);
+  const moonTrans = vec3(0.24, 0.36, 0.60)
+    .mul(moonBack.mul(0.65).add(0.10))
     .mul(sssWeight)
     .mul(heightFrac)
     .mul(uniforms.uMoonIntensity)
     .mul(oneMinus(daylight))
     .mul(sssDistFade)
-    .mul(0.26);
+    .mul(0.22);
 
   material.emissiveNode = sunTrans.add(moonTrans).mul(rootAO);
 

@@ -555,7 +555,7 @@ export function buildShrubGeometry({
     const oy = height * (0.06 + tier * 0.56 + (rng() - 0.5) * 0.08);
 
     const sprigH = height * (0.34 + (1.0 - tier * 0.35) * 0.26) * (0.82 + rng() * 0.34);
-    const sprigW = 0.095 + rng() * 0.055;
+    const sprigW = 0.125 + rng() * 0.055;
     const tilt = 0.35 + (1.0 - tier) * 0.75 + (rng() - 0.5) * 0.25;
     const bend = 0.45 + (1.0 - tier) * 0.65 + rng() * 0.25;
 
@@ -815,62 +815,62 @@ export function getBotanicalGeometry(kindName) {
   switch (kindName) {
     case 'grass':
       geo = buildGrassClumpGeometry({
-        blades: 7, height: 0.28, spread: 0.22, bladeWidth: 0.024, bend: 0.54,
-        rootColor: 0x3b5e25, tipColor: 0x89be44, seed: 101,
+        blades: 6, height: 0.28, spread: 0.22, bladeWidth: 0.040, bend: 0.50,
+        rootColor: 0x3b5e25, tipColor: 0x7eb340, seed: 101,
       });
       break;
     case 'meadowGrass':
       geo = buildGrassClumpGeometry({
-        blades: 7, height: 0.36, spread: 0.25, bladeWidth: 0.026, bend: 0.62,
-        rootColor: 0x426628, tipColor: 0x98c94e, seed: 107,
+        blades: 6, height: 0.35, spread: 0.24, bladeWidth: 0.042, bend: 0.56,
+        rootColor: 0x406327, tipColor: 0x88bc46, seed: 107,
       });
       break;
     case 'dryGrass':
       geo = buildGrassClumpGeometry({
-        blades: 6, height: 0.42, spread: 0.22, bladeWidth: 0.022, bend: 0.72,
-        rootColor: 0x7a6a38, tipColor: 0xdcc476, seed: 113,
+        blades: 5, height: 0.40, spread: 0.22, bladeWidth: 0.036, bend: 0.65,
+        rootColor: 0x766738, tipColor: 0xcab46c, seed: 113,
       });
       break;
     case 'fern':
       geo = buildFernRosetteGeometry({
-        fronds: 7, height: 0.38, frondWidth: 0.115,
-        rootColor: 0x2d5424, tipColor: 0x6ca848, seed: 303,
+        fronds: 7, height: 0.38, frondWidth: 0.135,
+        rootColor: 0x2d5424, tipColor: 0x649e44, seed: 303,
       });
       break;
     case 'flower':
       geo = buildFlowerClusterGeometry({
         stems: 3, height: 0.28, spread: 0.16,
-        petalColor: 0xffe060, centerColor: 0xe6881e, stemRoot: 0x385a24, stemTip: 0x76ad42, seed: 202,
+        petalColor: 0xf2cf58, centerColor: 0xd87e1e, stemRoot: 0x385a24, stemTip: 0x72a63e, seed: 202,
       });
       break;
     case 'whiteFlower':
       geo = buildFlowerClusterGeometry({
         stems: 3, height: 0.26, spread: 0.16,
-        petalColor: 0xffffff, centerColor: 0xf4be34, stemRoot: 0x385a24, stemTip: 0x76ad42, seed: 211,
+        petalColor: 0xeaece8, centerColor: 0xe4b032, stemRoot: 0x385a24, stemTip: 0x72a63e, seed: 211,
       });
       break;
     case 'purpleFlower':
       geo = buildFlowerClusterGeometry({
         stems: 3, height: 0.29, spread: 0.15,
-        petalColor: 0xb292ff, centerColor: 0xf6d45a, stemRoot: 0x365624, stemTip: 0x72a640, seed: 223,
+        petalColor: 0xa488e8, centerColor: 0xe8c652, stemRoot: 0x365624, stemTip: 0x6fa03e, seed: 223,
       });
       break;
     case 'bush':
       geo = buildShrubGeometry({
-        puffs: 9, radius: 0.56, height: 0.72,
-        leafColor: 0x5c9142, shadowColor: 0x2c4b22, hasBerries: false, seed: 404,
+        puffs: 9, radius: 0.58, height: 0.72,
+        leafColor: 0x56893e, shadowColor: 0x294620, hasBerries: false, seed: 404,
       });
       break;
     case 'shrub':
       geo = buildShrubGeometry({
-        puffs: 8, radius: 0.60, height: 0.68,
-        leafColor: 0x548746, shadowColor: 0x284523, hasBerries: false, seed: 419,
+        puffs: 8, radius: 0.62, height: 0.68,
+        leafColor: 0x4f8042, shadowColor: 0x254020, hasBerries: false, seed: 419,
       });
       break;
     case 'berryBush':
       geo = buildShrubGeometry({
-        puffs: 9, radius: 0.55, height: 0.68,
-        leafColor: 0x548842, shadowColor: 0x284522, hasBerries: true, berryColor: 0xe23c30, seed: 431,
+        puffs: 9, radius: 0.56, height: 0.68,
+        leafColor: 0x4f813e, shadowColor: 0x25401f, hasBerries: true, berryColor: 0xd4382c, seed: 431,
       });
       break;
     case 'tree':
