@@ -1598,6 +1598,8 @@ function createWaterMaterial(textureLoader, options) {
     uWaterMap: assignUniform(material, 'uWaterMap', texture(loadTerrainTexture(textureLoader, textures.water))),
     uTime: assignUniform(material, 'uTime', uniform(0)),
     uSunDirection: assignUniform(material, 'uSunDirection', uniform(sunDirection)),
+    uMoonDirection: assignUniform(material, 'uMoonDirection', uniform(new THREE.Vector3(-0.35, 0.55, -0.75).normalize())),
+    uMoonIntensity: assignUniform(material, 'uMoonIntensity', uniform(0.75)),
     uShallowColor: assignUniform(material, 'uShallowColor', uniform(new THREE.Color(shallowColor))),
     uDeepColor: assignUniform(material, 'uDeepColor', uniform(new THREE.Color(deepColor))),
     uFoamColor: assignUniform(material, 'uFoamColor', uniform(new THREE.Color(foamColor))),
@@ -1705,7 +1707,9 @@ function createWaterMaterial(textureLoader, options) {
     const pbrSlope = pbrN.xy.mul(0.14).mul(u.uPBREnabled);
 
     // Exact linear superposition of world-space partial derivatives (dY/dX, dY/dZ).
-    const macroSlope = slope0.add(slope1).mul(1.42).mul(mix(0.35, 1.0, vShoreMask));
+    // Gently calm distant macro slopes so the far ocean reflects the horizon sky smoothly.
+    const farSlopeFade = mix(1.0, 0.24, nodeSmoothstep(180.0, 560.0, camDist));
+    const macroSlope = slope0.add(slope1).mul(1.42).mul(mix(0.35, 1.0, vShoreMask)).mul(farSlopeFade);
     const microSlope = capSlopeA.mul(0.58).add(capSlopeB.mul(0.42)).mul(capStrength).add(pbrSlope).mul(capDistFade);
     const totalSlope = macroSlope.add(microSlope);
     const N = normalize(vec3(totalSlope.x.negate(), 1.0, totalSlope.y.negate()));
@@ -1725,19 +1729,21 @@ function createWaterMaterial(textureLoader, options) {
     const fresnel = f0.add(float(1.0).sub(f0).mul(pow(float(1.0).sub(NdotV), 5.0)));
 
     // --- 3. Sun-Aware Atmospheric Sky & Cloud Reflection ---
+    // Calibrated in linear space under ACESFilmic (exposure 0.6) to match the
+    // physical Rayleigh/Mie sky horizon luminance without any dark blue seam.
     const R = reflect(V.negate(), N);
     const ry = max(R.y, 0.015);
     const skyZenith = mix(
-      vec3(0.003, 0.008, 0.022),
-      mix(vec3(0.036, 0.145, 0.39), vec3(0.068, 0.105, 0.26), sunset),
+      vec3(0.004, 0.008, 0.022),
+      mix(vec3(0.065, 0.22, 0.52), vec3(0.10, 0.14, 0.32), sunset),
       daylight,
     );
     const skyHorizon = mix(
-      vec3(0.012, 0.024, 0.050),
-      mix(vec3(0.28, 0.50, 0.70), vec3(0.92, 0.38, 0.14), sunset),
+      vec3(0.018, 0.032, 0.068),
+      mix(vec3(0.68, 0.84, 0.96), vec3(1.25, 0.56, 0.24), sunset),
       daylight,
     );
-    const horizonMix = pow(float(1.0).sub(saturate(ry)), 2.6);
+    const horizonMix = pow(float(1.0).sub(saturate(ry)), 2.2);
     let skyReflection = mix(skyZenith, skyHorizon, horizonMix);
 
     // Drifting sky-cloud luminance reflection.
@@ -1852,12 +1858,19 @@ function createWaterMaterial(textureLoader, options) {
     const specSheen = min(ggxSmithSpecularNode(NdotH, NdotV, NdotL, roughSheen).mul(fresnel).mul(NdotL).mul(0.55), 2.2);
     let specular = sunColor.mul(specGlitter.add(specSheen)).mul(daylight);
 
-    // Subtle cool moonlit glint at night.
-    const moonDir = normalize(vec3(-0.35, 0.65, -0.55));
+    // Real moonlight reflection path synced to the celestial Moon's direction,
+    // phase fullness, and warm horizon Rayleigh tint!
+    const moonDir = normalize(u.uMoonDirection);
     const moonH = normalize(moonDir.add(V));
     const moonNdotL = max(dot(N, moonDir), 0.0);
-    const moonSpec = min(ggxSmithSpecularNode(max(dot(N, moonH), 0.0), NdotV, moonNdotL, max(roughGlitter.mul(1.8), 0.06)).mul(fresnel).mul(0.10), 0.35);
-    specular = specular.add(vec3(0.55, 0.72, 1.0).mul(moonSpec).mul(float(1.0).sub(daylight)));
+    const moonNdotH = max(dot(N, moonH), 0.0);
+    const moonElevVis = nodeSmoothstep(-0.02, 0.08, moonDir.y);
+    const moonHorizonWarm = float(1.0).sub(nodeSmoothstep(0.02, 0.28, moonDir.y));
+    const moonTint = mix(vec3(0.68, 0.80, 1.0), vec3(1.0, 0.70, 0.42), moonHorizonWarm);
+    const moonGlitter = min(ggxSmithSpecularNode(moonNdotH, NdotV, moonNdotL, max(roughGlitter.mul(1.35), 0.04)).mul(fresnel).mul(moonNdotL).mul(0.85), 2.8);
+    const moonSheen = min(ggxSmithSpecularNode(moonNdotH, NdotV, moonNdotL, max(roughSheen.mul(1.1), 0.16)).mul(fresnel).mul(moonNdotL).mul(0.45), 1.0);
+    const moonEnergy = moonGlitter.add(moonSheen).mul(u.uMoonIntensity).mul(moonElevVis).mul(float(1.0).sub(daylight.mul(0.88)));
+    specular = specular.add(moonTint.mul(moonEnergy));
 
     // --- 8. Above-Water Composition + Underwater Snell's Window ---
     const bodyWithSSS = underwaterColor.add(sssGlow);
@@ -1890,7 +1903,12 @@ function createWaterMaterial(textureLoader, options) {
 
     // Feather-soft beach edge; ramp to high opacity beyond 0.45m when refraction
     // is enabled so refracted seabed + caustics never ghost over un-refracted terrain.
+    // Smoothly dissolve the outer ocean skirt (280m..660m) into the physical
+    // Rayleigh/Mie sky dome so the sea melts invisibly into the true horizon
+    // across day, sunset, twilight, and moonlit nights (zero hard dark-blue line!).
     const edgeFade = nodeSmoothstep(-0.04, 0.24, vDepth);
+    const horizDist = length(positionWorld.xz.sub(cameraPosition.xz));
+    const horizonSkirtFade = pow(float(1.0).sub(nodeSmoothstep(260.0, 640.0, horizDist)), 1.25);
     const refractAlpha = mix(float(0.62), u.uWaterAlphaMax, nodeSmoothstep(0.08, 0.48, d));
     const plainAlpha = nodeClamp(
       mix(u.uWaterAlphaShallow, u.uWaterAlphaDeep, float(1.0).sub(transmittance.g))
@@ -1901,7 +1919,7 @@ function createWaterMaterial(textureLoader, options) {
     );
     const baseAlpha = u.uRefractionEnabled.greaterThan(0.5).select(refractAlpha, plainAlpha);
     const finalAlpha = isAboveWater.select(
-      nodeClamp(baseAlpha.add(totalFoam.mul(0.35)), 0.0, u.uWaterAlphaMax).mul(edgeFade),
+      nodeClamp(baseAlpha.add(totalFoam.mul(0.35)), 0.0, u.uWaterAlphaMax).mul(edgeFade).mul(horizonSkirtFade),
       float(0.94).mul(edgeFade),
     );
 
@@ -2380,6 +2398,17 @@ export class TerrainRegion {
     const terrainShader = this.terrainMesh?.material?.userData?.shader;
     if (terrainShader?.uniforms?.uSunDirection) {
       terrainShader.uniforms.uSunDirection.value.copy(this.sunDirection);
+    }
+    return this;
+  }
+
+  setMoonLight(direction, intensity = 0.75) {
+    const wu = this.waterMesh?.material?.uniforms;
+    if (wu?.uMoonDirection && direction) {
+      wu.uMoonDirection.value.copy(direction).normalize();
+    }
+    if (wu?.uMoonIntensity) {
+      wu.uMoonIntensity.value = clamp(intensity, 0, 2);
     }
     return this;
   }

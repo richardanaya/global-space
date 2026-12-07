@@ -1303,12 +1303,18 @@
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x9fb7d5);
 
-    // Beer-Lambert fog: light transmittance decays exponentially through air
-    // (or smoothly switches to dense teal-cobalt underwater extinction when
-    // the camera dives beneath the ocean surface).
-    const airFogColorHex = new THREE.Color(0x9fb7d5);
-    const beerFogColor = uniform(airFogColorHex.clone());
-    const beerFogDensity = uniform(0.011); // extinction coefficient per world unit
+    // Underwater-only Beer-Lambert fog: in air (uwBlend == 0), density is 0.0
+    // so there is NEVER a flat-colored fog wall fighting the physical Rayleigh/Mie
+    // sky dome or creating a mismatched horizon band! When submerged, density
+    // ramps smoothly to deep aquatic teal-cobalt extinction.
+    const airFogColor = new THREE.Color(0x88b4dc);
+    const dayHorizonColor = new THREE.Color(0x88b4dc);
+    const sunsetHorizonColor = new THREE.Color(0xc87a54);
+    const twilightHorizonColor = new THREE.Color(0x16254a);
+    const nightHorizonColor = new THREE.Color(0x060b1a);
+    const AIR_FOG_DENSITY = 0.0;
+    const beerFogColor = uniform(airFogColor.clone());
+    const beerFogDensity = uniform(AIR_FOG_DENSITY);
     const beerFogFactor = saturate(oneMinus(exp(positionView.z.mul(beerFogDensity))));
     scene.fog = null;
     scene.fogNode = fog(beerFogColor, beerFogFactor);
@@ -1330,7 +1336,7 @@
       }
     })();
 
-    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 900);
+    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 1500);
     camera.position.set(40, 40, 60);
 
     // Depth of field via WebGPU TSL post-processing (three's DepthOfFieldNode).
@@ -1417,6 +1423,7 @@
     const updatePostProcessingOutput = () => {
       const base = outlinePulse.add(dofState.enabled ? dofNode : scenePass.getTextureNode());
       postProcessing.outputNode = applyUnderwaterGrade(base);
+      postProcessing.needsUpdate = true;
     };
     updatePostProcessingOutput();
 
@@ -1529,20 +1536,24 @@
     // Scaled to sit inside the camera's far plane and recentered on the camera
     // each frame, so it always renders behind the world as an infinite sky.
     const sky = createAtmosphereSky({
-      scale: 450,
+      scale: 600,
       turbidity: 8,
       rayleigh: 0.4,
       mieCoefficient: 0.005,
       mieDirectionalG: 0.8,
       sunPosition: [0.45, 0.86, 0.24],
     });
+    // CRITICAL: The atmospheric sky dome computes its own physical Rayleigh/Mie
+    // scattering — distance fog must NEVER overwrite the sky dome!
+    sky.material.fog = false;
+    sky.material.needsUpdate = true;
     scene.add(sky);
-    const celestialBodies = new CelestialBodies({ scene, camera, renderer }).init();
+    const celestialBodies = new CelestialBodies({ scene, camera, renderer, radius: 560 }).init();
     // Stars are additive transparent sprites in the celestial package. Force depth
     // testing so terrain/avatar depth occludes them instead of letting them draw on top.
     if (celestialBodies.stars) celestialBodies.stars.renderOrder = -100;
-    // Keep local Beer-Lambert fog on the atmospheric sky, but don't attenuate
-    // the separate celestial dome/star sprites (moon, planets, Milky Way, stars).
+    if (celestialBodies.dome) celestialBodies.dome.renderOrder = -90;
+    // Keep local distance fog off the celestial dome/star sprites (moon, planets, Milky Way, stars).
     if (celestialBodies.material) {
       celestialBodies.material.fog = false;
       celestialBodies.material.needsUpdate = true;
@@ -1553,7 +1564,7 @@
       celestialBodies.starMaterial.fog = false;
       celestialBodies.starMaterial.needsUpdate = true;
     }
-    celestialBodies.setStars({ starSize: 0.25 });
+    celestialBodies.setStars({ starSize: 0.55 });
     const worldSunDirection = sky.material.uniforms.sunPosition.value.clone().normalize();
     const worldWind = { directionDeg: 18, direction: new THREE.Vector2(Math.cos(THREE.MathUtils.degToRad(18)), Math.sin(THREE.MathUtils.degToRad(18))), speed: 0.08 };
 
@@ -1600,19 +1611,22 @@
     });
     scene.add(terrain.group);
 
-    // Instanced WebGPU/TSL vegetation (grasses, wildflowers, ferns, bushes),
-    // restricted to metaverse-terrain's configured grass height band.
-    const VEGETATION_CANDIDATES = 32000;
+    // First-principles AAA opaque 3D botanical vegetation (true human-avatar scale:
+    // ankle-to-shin fine grass carpets, coastal sea-oats, clustered wildflower
+    // drifts, rosette ferns, and waist-high sculpted shrubs with wind & parting).
+    const VEGETATION_CANDIDATES = 135000;
     const VEGETATION_SEED = 42;
     const VEGETATION_MIX = [
-      { kind: 'grass', weight: 7.0, height: [0.28, 0.60], width: [0.65, 1.15] },
-      { kind: 'meadowGrass', weight: 6.0, height: [0.34, 0.75], width: [0.70, 1.20] },
-      { kind: 'fern', weight: 0.9, height: [0.32, 0.68], width: [0.68, 1.10] },
-      { kind: 'flower', weight: 0.9, height: [0.24, 0.48], width: [0.60, 0.95] },
-      { kind: 'whiteFlower', weight: 0.85, height: [0.22, 0.46], width: [0.60, 0.95] },
-      { kind: 'purpleFlower', weight: 0.65, height: [0.22, 0.44], width: [0.55, 0.90] },
-      { kind: 'bush', weight: 0.25, height: [0.68, 1.30], width: [0.80, 1.30] },
-      { kind: 'shrub', weight: 0.25, height: [0.62, 1.20], width: [0.78, 1.25] },
+      { kind: 'grass', weight: 10.0, height: [0.16, 0.34], width: [0.75, 1.18] },
+      { kind: 'meadowGrass', weight: 8.0, height: [0.22, 0.44], width: [0.78, 1.22] },
+      { kind: 'dryGrass', weight: 2.4, height: [0.26, 0.50], width: [0.75, 1.15] },
+      { kind: 'fern', weight: 1.4, height: [0.22, 0.44], width: [0.72, 1.12] },
+      { kind: 'flower', weight: 1.6, height: [0.18, 0.34], width: [0.72, 1.10] },
+      { kind: 'whiteFlower', weight: 1.4, height: [0.16, 0.32], width: [0.72, 1.10] },
+      { kind: 'purpleFlower', weight: 1.2, height: [0.18, 0.34], width: [0.70, 1.08] },
+      { kind: 'bush', weight: 0.45, height: [0.55, 0.98], width: [0.75, 1.18] },
+      { kind: 'shrub', weight: 0.42, height: [0.48, 0.88], width: [0.72, 1.14] },
+      { kind: 'berryBush', weight: 0.24, height: [0.48, 0.86], width: [0.72, 1.12] },
     ];
     const sampleTerrainSlopeY = (t, x, z) => {
       const { regionSize, samples, heightMap } = t;
@@ -1635,7 +1649,7 @@
     };
     const buildVegetationPoints = (t) => {
       const { grassStart, grassEnd } = t.textureHeights;
-      const minWaterClearance = t.waterLevel + 0.08;
+      const minWaterClearance = t.waterLevel + 0.35;
       return createVegetationPointsFromHeightMap({
         heightMap: t.heightMap,
         samples: t.samples,
@@ -1643,9 +1657,17 @@
         count: VEGETATION_CANDIDATES,
         seed: VEGETATION_SEED,
         mix: VEGETATION_MIX,
-        filter: ({ x, y, z }) => {
-          if (y < grassStart || y > grassEnd) return false;
+        filter: ({ x, y, z, mixItem }) => {
           if (y <= minWaterClearance) return false;
+          const kind = mixItem?.kind;
+          if (kind === 'dryGrass') {
+            // Coastal dune sea-oats along upper beach rim & alpine dry tufts near rock line!
+            const onDuneRim = y >= grassStart - 0.55 && y <= grassStart + 1.05;
+            const onRockRim = y >= grassEnd - 1.25 && y <= grassEnd + 0.85;
+            if (!onDuneRim && !onRockRim) return false;
+            return sampleTerrainSlopeY(t, x, z) >= 0.76;
+          }
+          if (y < grassStart + 0.05 || y > grassEnd) return false;
           return sampleTerrainSlopeY(t, x, z) >= 0.80;
         },
       });
@@ -1706,6 +1728,9 @@
     scene.add(sunLight);
     const sunWarmColor = new THREE.Color(0xffb36f);
     const sunDayColor = new THREE.Color(0xfff3d6);
+    const moonSilverColor = new THREE.Color(0x9ab8e8);
+    const moonHarvestColor = new THREE.Color(0xf2a868);
+    const moonDirScratch = new THREE.Vector3();
 
     const envMaterials = [];
     const bindPBREnvironment = (root) => {
@@ -1723,14 +1748,19 @@
     bindPBREnvironment(terrain.group);
     bindPBREnvironment(avatar.group);
 
-    // Fast procedural 2.5D sky-volume cloud layer.
+    // State-of-the-art AAA 3D volumetric cloud layer (fly-through & ground-view!).
     const clouds = new CloudSkyLayer({
       scene,
       camera,
       sky,
       windDirection: worldWind.directionDeg,
       windSpeed: worldWind.speed,
-      sharpness: 1,
+      altitude: 85,
+      coverage: 0.58,
+      cloudType: 0.58,
+      cirrus: 0.38,
+      drawDistance: 680,
+      sharpness: 0.42,
     });
     clouds.init();
     const precipitation = new Precipitation({
@@ -1921,18 +1951,48 @@
       for (const m of envMaterials) m.envMapIntensity = intensity;
 
       const daylight = THREE.MathUtils.smoothstep(worldSunDirection.y, -0.04, 0.22);
+      const moonDir = celestialBodies.getMoonDirection(moonDirScratch);
+      const moonFullness = celestialBodies.getMoonFullness();
+      const moonAbove = THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.14);
+      const nightFactor = 1.0 - daylight;
+
+      // Smoothly transition aerial perspective horizon fog color across day -> sunset -> twilight -> midnight.
+      const sunY = worldSunDirection.y;
+      const sunsetMix = THREE.MathUtils.smoothstep(sunY, -0.06, 0.05) * (1.0 - THREE.MathUtils.smoothstep(sunY, 0.06, 0.28));
+      const twilightMix = THREE.MathUtils.smoothstep(sunY, -0.16, -0.04) * (1.0 - THREE.MathUtils.smoothstep(sunY, -0.02, 0.08));
+      airFogColor.copy(nightHorizonColor)
+        .lerp(twilightHorizonColor, twilightMix)
+        .lerp(dayHorizonColor, daylight)
+        .lerp(sunsetHorizonColor, sunsetMix * 0.85);
+
+      // Keep IBL softly dimmed at night so moonlit silhouettes & starlit seas look atmospheric.
+      const nightIbl = THREE.MathUtils.lerp(0.10, 0.26, moonFullness * moonAbove);
+      const effectiveEnv = THREE.MathUtils.lerp(nightIbl, intensity, daylight);
+      scene.environmentIntensity = effectiveEnv;
+      for (const m of envMaterials) m.envMapIntensity = effectiveEnv;
+
       sunTarget.position.copy(avatar.group.position);
       sunTarget.updateMatrixWorld();
-      sunLight.position.copy(sunTarget.position).addScaledVector(worldSunDirection, 320);
+      if (daylight > 0.02) {
+        sunLight.position.copy(sunTarget.position).addScaledVector(worldSunDirection, 320);
+        sunLight.intensity = 2.6 * daylight;
+        sunLight.color.copy(sunWarmColor).lerp(sunDayColor, THREE.MathUtils.smoothstep(worldSunDirection.y, 0.08, 0.55));
+      } else {
+        // Real moonlight casting silvery-amber directional illumination from the Moon!
+        sunLight.position.copy(sunTarget.position).addScaledVector(moonDir, 320);
+        sunLight.intensity = (0.14 + 0.58 * moonFullness) * moonAbove * nightFactor;
+        const moonHorizon = 1.0 - THREE.MathUtils.smoothstep(moonDir.y, 0.02, 0.24);
+        sunLight.color.copy(moonSilverColor).lerp(moonHarvestColor, moonHorizon);
+      }
       sunLight.target.updateMatrixWorld();
-      sunLight.intensity = 2.6 * daylight;
-      sunLight.color.copy(sunWarmColor).lerp(sunDayColor, THREE.MathUtils.smoothstep(worldSunDirection.y, 0.08, 0.55));
 
       terrain.setSunDirection(worldSunDirection);
+      terrain.setMoonLight(moonDir, 0.25 + 0.95 * moonFullness);
       vegetation.setSunDirection(worldSunDirection);
+      vegetation.setMoonLight(moonDir, 0.25 + 0.95 * moonFullness);
       clouds.setSunDirection(worldSunDirection);
-      // Feed the sky sun to the celestial dome so it can skip the star/Milky Way
-      // pipeline while the sun is up (stars are invisible against the lit sky).
+      clouds.setMoonLight(moonDir, moonFullness);
+      // Feed the sky sun to the celestial dome for smooth twilight emergence.
       celestialBodies.setSkySun(worldSunDirection);
     };
     syncWorldWind = ({ directionDeg = worldWind.directionDeg, speed = worldWind.speed } = {}) => {
@@ -1973,6 +2033,7 @@
       vegetation.update(clock.elapsedTime);
       syncEnvironmentLighting();
       avatar.update(dt);                 // pose, physics, blink, look-at
+      vegetation.setInteractor(avatar.group.position); // real-time grass parting around avatar!
       player.update(dt);                 // movement, grounding, chase camera
       animEditor.update(dt);             // BVH/IK animation editor (no-op unless active)
       multiplayer.update(dt);            // broadcast local pose to peers
@@ -2008,13 +2069,13 @@
           THREE.MathUtils.lerp(0.16, 0.065, dark),
         );
         uwTargetFog.copy(uwShallowFog).lerp(uwDeepFog, depthT).multiplyScalar(THREE.MathUtils.lerp(0.14, 1.0, uwDay));
-        beerFogColor.value.copy(airFogColorHex).lerp(uwTargetFog, uwBlend);
-        beerFogDensity.value = THREE.MathUtils.lerp(0.011, 0.044 + dark * 0.045, uwBlend);
+        beerFogColor.value.copy(airFogColor).lerp(uwTargetFog, uwBlend);
+        beerFogDensity.value = THREE.MathUtils.lerp(AIR_FOG_DENSITY, 0.044 + dark * 0.045, uwBlend);
         scene.background.copy(beerFogColor.value);
-      } else if (beerFogDensity.value !== 0.011) {
-        beerFogColor.value.copy(airFogColorHex);
-        beerFogDensity.value = 0.011;
-        scene.background.copy(airFogColorHex);
+      } else {
+        beerFogColor.value.copy(airFogColor);
+        beerFogDensity.value = AIR_FOG_DENSITY;
+        scene.background.copy(airFogColor);
       }
 
       postProcessing.render();
@@ -2025,10 +2086,12 @@
 
     const webmcp = await installMetaverseWebMCP({
       terrain,
+      vegetation,
       player,
       camera,
       controls,
       skyEditor,
+      celestialBodies,
       clouds,
       precipitation,
       renderer,

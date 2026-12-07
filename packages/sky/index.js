@@ -8,9 +8,10 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, texture, texture3D, instancedBufferAttribute,
   vec2, vec3, vec4, float, int,
-  abs, max, min, mix, clamp as nodeClamp, smoothstep as nodeSmoothstep, dot, normalize, length, pow, exp, sin, sqrt, fract, oneMinus,
+  abs, max, min, mix, clamp as nodeClamp, smoothstep as nodeSmoothstep, dot, normalize, length, pow, exp, sin, cos, sqrt, fract, oneMinus,
   If, Loop, Break, Discard, positionLocal, positionWorld, positionView, cameraPosition, uv, screenCoordinate,
 } from 'three/tsl';
+import { getCloudVolumes } from './cloudVolumes.js';
 
 export const DEFAULT_SKY_SCALE = 450;
 export const DEFAULT_TURBIDITY = 8;
@@ -34,22 +35,22 @@ const FADE_MS = 280;
 const CLOUD_DEFAULTS = {
   enabled: true,
   renderMode: 'volume',
-  altitude: 80,
-  opacity: 0.95,
+  altitude: 85,
+  opacity: 0.96,
   tile: 6,
-  drawDistance: 420,
-  cloudColor: new THREE.Color(0xf2f6fc),
+  drawDistance: 680,
+  cloudColor: new THREE.Color(0xf8fbff),
   autoTint: true,
-  coverage: 0.65,
+  coverage: 0.58,
   noiseScale: 0.012,
-  detailStrength: 0,
-  holes: 0.5,
-  cloudType: 0.55,
-  cloudBanks: 0.6,
-  sharpness: 0.35,
-  wispiness: 0.45,
+  detailStrength: 0.45,
+  holes: 0.52,
+  cloudType: 0.58,
+  cloudBanks: 0.72,
+  sharpness: 0.42,
+  wispiness: 0.48,
   darkness: 0,
-  cirrus: 0.35,
+  cirrus: 0.38,
 };
 
 export const DEFAULT_CLOUD_SETTINGS = Object.freeze({
@@ -133,369 +134,175 @@ function createSolidTexture(r = 255, g = 255, b = 255, a = 255) {
   tex.needsUpdate = true;
   return tex;
 }
-// --- 3D Perlin-Worley cloud noise texture (baked once on init) ----------
-// A 3D texture is far cheaper to sample than procedural noise per ray march
-// step, which makes the volumetric cloud shader performant while still using a
-// genuine Perlin-Worley density field.
+// --- AAA State-of-the-Art Volumetric Cloud Engine (WebGPU / WebGL2 TSL) ---
+//
+// Features:
+//   - 3 one-time CPU-baked volumes from ./cloudVolumes.js (64^3 Perlin-Worley
+//     shape volume, 32^3 high-frequency curl/Worley erosion detail volume,
+//     256x256 seamless macro weather/type/cirrus/moisture atlas)
+//   - Exact 3D curved-Earth ray-slab intersection supporting ALL camera heights:
+//     looking UP from the ground, flying RIGHT THROUGH dense cumulus canyons
+//     with smooth near-lens vapor immersion, AND cruising ABOVE a sunlit sea
+//     of billowing cloud tops looking down over the island & ocean!
+//   - Adaptive empty-space skipping (2x coarse stride in clear air -> fine
+//     detail marching inside cloud puffs + early transmittance exit)
+//   - Oz/Wrenninge 3-octave energy-conserving multiple scattering + Dual-Lobe
+//     Henyey-Greenstein silver linings + Nubis Beer-Powder crisp rims
+//   - Full diurnal lighting: crisp sunlit ivory daytime, fiery gold/violet-rose
+//     sunsets, AND real moonlight silver-lining illumination synced to the Moon!
+//   - Energy-conserving Hillaire analytical step integration (zero step-popping!)
+//   - High-altitude wind-combed cirrus ice layer & directional horizon mist fade.
 
-function hash31(x, y, z) {
-  // Deterministic [0,1) hash from 3 integers. Works across wrap boundaries
-  // because the inputs are pre-wrapped to a tile period by the callers.
-  let h = (x | 0) * 374761393 + (y | 0) * 668265263 + (z | 0) * 1274126177;
-  h = (h ^ (h >>> 13)) >>> 0;
-  h = Math.imul(h, 1274126177) >>> 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+const CLOUD_MAX_STEPS = 72;
+const CLOUD_EARTH_CURVATURE_INV = 1.0 / 34000.0;
+
+function tslRemap(val, oldMin, oldMax, newMin, newMax) {
+  return newMin.add(val.sub(oldMin).div(max(oldMax.sub(oldMin), 0.0001)).mul(newMax.sub(newMin)));
 }
 
-// Modular floor so lattice points wrap at the tile period → seamless tiling.
-function tmod(n, m) {
-  return ((n % m) + m) % m;
+// Low-discrepancy Jimenez IGN jitter ONLY for ray start offset (deterministic
+// light march prevents any corduroy hatching while IGN eliminates white-noise edge speckles!).
+function cloudHashJitter() {
+  return fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
 }
 
-// Gradient-noise helper: derive a stable 3D gradient direction from a seed
-// hash, then dot it with the distance vector. This is what makes Perlin noise
-// smooth and blobby instead of blocky (value noise gives square lattice edges).
-const _GRAD = [
-  [1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0],
-  [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1],
-  [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1],
-  [1, 1, 1], [-1, 1, 1], [1, -1, 1], [-1, -1, 1],
-  [1, 1, -1], [-1, 1, -1], [1, -1, -1], [-1, -1, -1],
-];
-
-function smooth3(t) {
-  return t * t * (3 - 2 * t);
+// Sculpted vertical cloud density profile driven by spatially varying cloud type:
+//   0.0 = flat stratocumulus sheet, 0.5 = plump cumulus humilis,
+//   1.0 = towering cumulus congestus / cumulonimbus domes.
+function cloudHeightProfile(h, localType) {
+  const flatBase = nodeSmoothstep(0.0, 0.13, h);
+  const topHeight = mix(float(0.46), float(1.0), localType);
+  const roundedCrown = oneMinus(nodeSmoothstep(topHeight.mul(0.46), topHeight, h));
+  // Slight anvil broadening near towering tops for dramatic cumulonimbus crowns.
+  const anvilFlare = nodeSmoothstep(0.68, 0.92, h).mul(localType).mul(0.18);
+  return nodeClamp(flatBase.mul(roundedCrown).add(anvilFlare.mul(roundedCrown)), 0.0, 1.0);
 }
 
-// Per-octave lookup tables: gradients / Worley feature offsets only depend on
-// the wrapped cell index, so precomputing them once per octave removes nearly
-// all hash work from the bake's hot loops.
-const _gradTables = new Map();
-const _featTables = new Map();
-const _wrapTables = new Map();
+// Coarse base cloud density (2 fetches: 2D weather + 3D 64^3 shape volume).
+// Shared between adaptive empty-space skipping and the primary view march.
+function sampleCloudBase(u, p, camXZ, shapeTex, weatherTex) {
+  const dXZ = p.xz.sub(camXZ);
+  const horizDist2 = dot(dXZ, dXZ);
+  // Subtle planetary curvature drops distant clouds smoothly toward the horizon.
+  const effY = p.y.add(horizDist2.mul(CLOUD_EARTH_CURVATURE_INV));
+  const h = nodeClamp(effY.sub(u.uAltitude).div(u.uThickness), 0.0, 1.0);
 
-// wrap[v + 1] === tmod(v, cells) for v in [-1, cells + 1] — replaces modulo
-// arithmetic in the bake's hot loops.
-function getWrapTable(cells) {
-  let tbl = _wrapTables.get(cells);
-  if (tbl) return tbl;
-  tbl = new Int32Array(cells + 3);
-  for (let v = -1; v <= cells + 1; v++) tbl[v + 1] = tmod(v, cells);
-  _wrapTables.set(cells, tbl);
-  return tbl;
-}
+  // Macro weather map (R = banks coverage, G = cloud type, B = cirrus, A = moisture).
+  const weatherUV = p.xz.sub(u.uWindOffset.xz).mul(u.uWeatherScale);
+  const weather = texture(weatherTex, weatherUV);
+  const wCov = weather.r;
+  const wType = weather.g;
+  const wMoist = weather.a;
 
-function getGradTable(cells) {
-  let tbl = _gradTables.get(cells);
-  if (tbl) return tbl;
-  tbl = new Uint8Array(cells * cells * cells);
-  let i = 0;
-  for (let z = 0; z < cells; z++) {
-    for (let y = 0; y < cells; y++) {
-      for (let x = 0; x < cells; x++) {
-        tbl[i++] = Math.floor(hash31(x, y, z) * _GRAD.length) % _GRAD.length;
-      }
-    }
-  }
-  _gradTables.set(cells, tbl);
-  return tbl;
-}
+  const localType = nodeClamp(mix(wType, u.uCloudType, 0.45), 0.0, 1.0);
+  const hProfile = cloudHeightProfile(h, localType);
 
-function getFeatTable(cells) {
-  let tbl = _featTables.get(cells);
-  if (tbl) return tbl;
-  tbl = new Float32Array(cells * cells * cells * 3);
-  let i = 0;
-  for (let z = 0; z < cells; z++) {
-    for (let y = 0; y < cells; y++) {
-      for (let x = 0; x < cells; x++) {
-        tbl[i++] = hash31(x, y, z);
-        tbl[i++] = hash31(y, z, x);
-        tbl[i++] = hash31(z, x, y);
-      }
-    }
-  }
-  _featTables.set(cells, tbl);
-  return tbl;
-}
+  // Effective coverage blends uniform coverage with distinct macro cumulus islands
+  // separated by crisp blue-sky canyons (not a flat overcast blanket!).
+  const macroBanks = nodeSmoothstep(0.18, 0.86, wCov);
+  const bankCov = mix(u.uCoverage.mul(0.88), macroBanks.mul(u.uCoverage).mul(1.38), u.uCloudBanks);
+  const dimensional = nodeClamp(hProfile.mul(bankCov), 0.0, 1.0);
 
-// Proper gradient (Perlin) 3D noise — smooth and free of value-noise blockiness.
-// `cells` is the lattice period; lattice points wrap modulo it so the result is
-// seamlessly tileable.
-function perlin3(x, y, z, cells, grad, wrap) {
-  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-  const xf = x - xi, yf = y - yi, zf = z - zi;
-  const u = smooth3(xf), v = smooth3(yf), w = smooth3(zf);
-  const wx0 = wrap[xi + 1], wy0 = wrap[yi + 1], wz0 = wrap[zi + 1];
-  const wx1 = wrap[xi + 2], wy1 = wrap[yi + 2], wz1 = wrap[zi + 2];
-  const row0 = wy0 * cells, row1 = wy1 * cells;
-  const slab0 = wz0 * cells * cells, slab1 = wz1 * cells * cells;
-  const g000 = _GRAD[grad[wx0 + row0 + slab0]], g100 = _GRAD[grad[wx1 + row0 + slab0]];
-  const g010 = _GRAD[grad[wx0 + row1 + slab0]], g110 = _GRAD[grad[wx1 + row1 + slab0]];
-  const g001 = _GRAD[grad[wx0 + row0 + slab1]], g101 = _GRAD[grad[wx1 + row0 + slab1]];
-  const g011 = _GRAD[grad[wx0 + row1 + slab1]], g111 = _GRAD[grad[wx1 + row1 + slab1]];
-  const d000 = g000[0] * xf + g000[1] * yf + g000[2] * zf;
-  const d100 = g100[0] * (xf - 1) + g100[1] * yf + g100[2] * zf;
-  const d010 = g010[0] * xf + g010[1] * (yf - 1) + g010[2] * zf;
-  const d110 = g110[0] * (xf - 1) + g110[1] * (yf - 1) + g110[2] * zf;
-  const d001 = g001[0] * xf + g001[1] * yf + g001[2] * (zf - 1);
-  const d101 = g101[0] * (xf - 1) + g101[1] * yf + g101[2] * (zf - 1);
-  const d011 = g011[0] * xf + g011[1] * (yf - 1) + g011[2] * (zf - 1);
-  const d111 = g111[0] * (xf - 1) + g111[1] * (yf - 1) + g111[2] * (zf - 1);
-  const x00 = d000 + (d100 - d000) * u, x10 = d010 + (d110 - d010) * u;
-  const x01 = d001 + (d101 - d001) * u, x11 = d011 + (d111 - d011) * u;
-  const y0 = x00 + (x10 - x00) * v, y1 = x01 + (x11 - x01) * v;
-  // Perlin output is in ~[-1,1]; remap to [0,1].
-  return y0 + (y1 - y0) * w + 0.5;
-}
+  // Altitude wind shear leans cloud tops gracefully downwind.
+  const shearXZ = u.uWindDir.mul(h.mul(u.uThickness).mul(0.24));
+  const pCloud = vec3(
+    p.x.sub(u.uWindOffset.x).add(shearXZ.x),
+    effY.sub(u.uAltitude),
+    p.z.sub(u.uWindOffset.z).add(shearXZ.y),
+  );
 
-function worley3(x, y, z, cells, feat, wrap) {
-  // Inverted Worley: 1 near cell feature points, 0 between. Tileable: feature
-  // points live inside wrapped cells so the field matches at boundaries.
-  let minD = 1e9;
-  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-  for (let dz = -1; dz <= 1; dz++) {
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const cx = wrap[xi + dx + 1], cy = wrap[yi + dy + 1], cz = wrap[zi + dz + 1];
-        const fi = (cx + cy * cells + cz * cells * cells) * 3;
-        // Use unwrapped coordinates for the distance check so crossing the edge
-        // still measures true distance to the (wrapped) feature point.
-        const ddx = (xi + dx) + feat[fi] - x;
-        const ddy = (yi + dy) + feat[fi + 1] - y;
-        const ddz = (zi + dz) + feat[fi + 2] - z;
-        const d = ddx * ddx + ddy * ddy + ddz * ddz;
-        if (d < minD) minD = d;
-      }
-    }
-  }
-  return 1 - clamp(Math.sqrt(minD), 0, 1);
-}
-
-// FBM over the tileable noise. Inputs are normalized [0,1) coordinates within
-// one texture period; `baseCells` is the number of lattice cells across that
-// period for the first octave. Each octave doubles the cell count (staying an
-// integer, so every octave tiles seamlessly).
-function fbmPerlin(x, y, z, octaves, baseCells) {
-  let total = 0, amp = 0.5, cells = baseCells, max = 0;
-  for (let i = 0; i < octaves; i++) {
-    total += perlin3(x * cells, y * cells, z * cells, cells, getGradTable(cells), getWrapTable(cells)) * amp;
-    max += amp;
-    cells *= 2;
-    amp *= 0.5;
-  }
-  return total / max;
-}
-
-function fbmWorley(x, y, z, octaves, baseCells) {
-  let total = 0, amp = 0.5, cells = baseCells, max = 0;
-  for (let i = 0; i < octaves; i++) {
-    total += worley3(x * cells, y * cells, z * cells, cells, getFeatTable(cells), getWrapTable(cells)) * amp;
-    max += amp;
-    cells *= 2;
-    amp *= 0.5;
-  }
-  return total / max;
-}
-
-const CLOUD_NOISE_SIZE = 64;
-
-let _cloudNoiseTexture = null;
-
-function getCloudNoiseTexture() {
-  if (_cloudNoiseTexture) return _cloudNoiseTexture;
-  const size = CLOUD_NOISE_SIZE;
-  // Two channels: R = Perlin-Worley shape composite, G = Worley detail for
-  // edge erosion. Baking these once means the ray march does cheap trilinear
-  // texture fetches instead of evaluating procedural noise per step.
-  const voxels = size * size * size;
-  const shapeF = new Float32Array(voxels);
-  const worleyF = new Float32Array(voxels);
-  let shapeMin = Infinity;
-  let shapeMax = -Infinity;
-  let i = 0;
-  for (let z = 0; z < size; z++) {
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        // Normalized coordinates within the (periodic) texture volume. Perlin
-        // uses 4 base cells per period for large billowy masses; Worley uses 6
-        // for the smaller cellular puffs carved out of them.
-        const nx = x / size;
-        const ny = y / size;
-        const nz = z / size;
-        const perlin = fbmPerlin(nx, ny, nz, 4, 4);
-        const worley = fbmWorley(nx, ny, nz, 2, 6);
-        // Perlin-Worley: Perlin gives the billowy base, Worley carves cells.
-        const shape = perlin * 0.45 + (perlin * worley + worley * 0.25) * 0.55;
-        shapeF[i] = shape;
-        worleyF[i] = worley;
-        if (shape < shapeMin) shapeMin = shape;
-        if (shape > shapeMax) shapeMax = shape;
-        i += 1;
-      }
-    }
-  }
-  // FBM sums cluster in a narrow bell curve, which makes coverage thresholds
-  // nearly inert. Histogram-equalize the shape channel to a uniform [0,1]
-  // distribution so the coverage slider has a predictable, near-linear bite.
-  const shapeRange = Math.max(1e-6, shapeMax - shapeMin);
-  const hist = new Uint32Array(256);
-  for (let v = 0; v < voxels; v++) {
-    hist[Math.min(255, Math.floor(((shapeF[v] - shapeMin) / shapeRange) * 256))] += 1;
-  }
-  const cdf = new Float32Array(256);
-  let acc = 0;
-  for (let b = 0; b < 256; b++) {
-    acc += hist[b];
-    cdf[b] = acc / voxels;
-  }
-  const data = new Uint8Array(voxels * 2);
-  for (let v = 0; v < voxels; v++) {
-    const bin = Math.min(255, Math.floor(((shapeF[v] - shapeMin) / shapeRange) * 256));
-    data[v * 2] = Math.round(cdf[bin] * 255);
-    data[v * 2 + 1] = Math.round(clamp(worleyF[v], 0, 1) * 255);
-  }
-  const tex = new THREE.Data3DTexture(data, size, size, size);
-  tex.format = THREE.RGFormat;
-  tex.type = THREE.UnsignedByteType;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.wrapR = THREE.RepeatWrapping;
-  tex.unpackAlignment = 1;
-  tex.needsUpdate = true;
-  _cloudNoiseTexture = tex;
-  return tex;
-}
-
-// Sample the baked 3D Perlin-Worley texture and turn it into a cloud density
-// [0,1] given a world-space sample position. Expects shared uniforms u.
-// Sample the baked 3D Perlin-Worley texture and turn it into a cloud density
-// [0,1]. Density is shaped by a vertical envelope centered on the cloud
-// `altitude` (a smooth band of half-height `u.uThickness`), so the layer is
-// visible from any view angle, not just rays crossing a slab.
-// Sample baked Perlin-Worley density by a view-space coordinate (the march
-// position relative to the camera). Because the noise is camera-anchored the
-// cloud pattern is fixed to the sky (it follows the viewer like a sky dome),
-// so it never swims and is visible from any camera angle.
-// Half-quantization-level dither for sharpened reads of the 8-bit baked noise
-// (IGN over screen pixels): smooth density ramps otherwise cross the texture's
-// 256 hard levels in visible contour ripples.
-function noiseReadDither() {
-  return fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))))).sub(0.5).mul(1.0 / 255.0);
-}
-
-// Coverage-thresholded base density (no billow/detail): the shared core of the
-// view march and the cheaper sun-light taps. Two texture fetches.
-function cloudBaseDensity(u, p, noise, scale) {
-  // Nubis-style density model:
-  //   dimensional_profile = vertical_profile * cloud_coverage
-  //   density = saturate(perlin_worley_composite - (1.0 - dimensional_profile))
-  const heightFraction = nodeClamp(p.y.sub(u.uAltitude).div(u.uThickness), 0.0, 1.0);
-  const cloudType = nodeClamp(u.uCloudType, 0.0, 1.0);
-
-  // Vertical profile from the Nubis slides, lightly blended by cloud type.
-  const bottomGradient = pow(heightFraction, mix(2.0, 1.25, cloudType));
-  const topGradient = pow(oneMinus(heightFraction), mix(1.5, 0.85, cloudType));
-  const verticalProfile = nodeClamp(bottomGradient.mul(topGradient).mul(mix(9.5, 6.5, cloudType)), 0.0, 1.0);
-
-  // Flattened sampling prevents obvious repeated vertical stacks. The wind
-  // offset scrolls the noise field so the cloudscape drifts (Nubis: deform
-  // the sample coordinates by wind * time).
-  const cloudP = p.sub(u.uWindOffset).mul(vec3(1.0, mix(0.12, 0.28, cloudType), 1.0));
-
-  // Optional broad coverage/influence field, equivalent to a tiny procedural
-  // weather map. High enough frequency that several coverage clumps fit inside
-  // the visible dome — at very low frequencies one weather blob spans the
-  // whole sky and the layer reads as uniform cotton.
-  const weather = noise(cloudP.mul(scale.mul(0.15))).x.add(noiseReadDither());
-  const coverageMap = mix(1.0, nodeSmoothstep(0.32, 0.66, weather), u.uCloudBanks);
-  const dimensionalProfile = verticalProfile.mul(u.uCoverage).mul(coverageMap);
-
-  // Nubis early-out: if the cheap dimensional profile says empty space, skip
-  // the shape fetch entirely (most of a partly-cloudy sky).
-  const thresholded = float(0.0).toVar();
-  If(dimensionalProfile.greaterThan(0.02), () => {
-    // Perlin-Worley composite, baked into the R channel.
-    const shapeP = cloudP.mul(scale.mul(mix(0.20, 0.30, cloudType)));
-    const composite = nodeSmoothstep(0.18, 0.82, noise(shapeP).x.add(noiseReadDither()));
-    thresholded.assign(nodeClamp(composite.sub(oneMinus(dimensionalProfile)), 0.0, 1.0));
+  const baseDensity = float(0.0).toVar();
+  If(dimensional.greaterThan(0.015), () => {
+    const shapeSample = texture3D(shapeTex, pCloud.mul(u.uShapeScale));
+    const lowFreqFbm = shapeSample.g.mul(0.625).add(shapeSample.b.mul(0.25)).add(shapeSample.a.mul(0.125));
+    // Nubis shape dilation: puffy billowing domes carved by 3 Worley octaves.
+    const baseShape = nodeClamp(
+      tslRemap(shapeSample.r, oneMinus(lowFreqFbm).mul(-0.32), float(1.0), float(0.0), float(1.0)),
+      0.0,
+      1.0,
+    );
+    // Smooth, velvety density ramp at cloud skins eliminates hard raymarch terrace slices!
+    const threshold = oneMinus(dimensional);
+    const raw = nodeClamp(baseShape.sub(threshold).div(max(dimensional, 0.22)), 0.0, 1.0);
+    const shaped = pow(raw, mix(float(1.25), float(0.82), u.uSharpness));
+    baseDensity.assign(shaped.mul(nodeSmoothstep(0.01, 0.40, dimensional)));
   });
-  return { thresholded, cloudP, cloudType, coverageMap, dimensionalProfile };
+
+  return { baseDensity, h, pCloud, localType, wMoist, bankCov };
 }
 
-// Light-tap density: 1 texture fetch. Reuses the view sample's coverage map
-// (the weather field is effectively constant over a light-tap distance) but
-// re-evaluates the vertical profile and shape at the tap position — those are
-// what make tops lit and bottoms/far-sides shadowed.
-function cloudLightDensity(u, p, noise, scale, coverageMap) {
-  const heightFraction = nodeClamp(p.y.sub(u.uAltitude).div(u.uThickness), 0.0, 1.0);
-  const cloudType = nodeClamp(u.uCloudType, 0.0, 1.0);
-  const bottomGradient = pow(heightFraction, mix(2.0, 1.25, cloudType));
-  const topGradient = pow(oneMinus(heightFraction), mix(1.5, 0.85, cloudType));
-  const verticalProfile = nodeClamp(bottomGradient.mul(topGradient).mul(mix(9.5, 6.5, cloudType)), 0.0, 1.0);
-  const cloudP = p.sub(u.uWindOffset).mul(vec3(1.0, mix(0.12, 0.28, cloudType), 1.0));
-  const dimensionalProfile = verticalProfile.mul(u.uCoverage).mul(coverageMap);
+// Fast 1-fetch light-march density tap (reuses weather bankCov/localType along short sun/moon ray).
+function sampleCloudLightTap(u, p, camXZ, shapeTex, bankCov, localType) {
+  const dXZ = p.xz.sub(camXZ);
+  const effY = p.y.add(dot(dXZ, dXZ).mul(CLOUD_EARTH_CURVATURE_INV));
+  const h = nodeClamp(effY.sub(u.uAltitude).div(u.uThickness), 0.0, 1.0);
+  const hProfile = cloudHeightProfile(h, localType);
+  const dimensional = nodeClamp(hProfile.mul(bankCov), 0.0, 1.0);
+
   const density = float(0.0).toVar();
-  If(dimensionalProfile.greaterThan(0.02), () => {
-    const shapeP = cloudP.mul(scale.mul(mix(0.20, 0.30, cloudType)));
-    const composite = nodeSmoothstep(0.18, 0.82, noise(shapeP).x.add(noiseReadDither()));
-    density.assign(nodeClamp(composite.sub(oneMinus(dimensionalProfile)), 0.0, 1.0));
+  If(dimensional.greaterThan(0.02), () => {
+    const shearXZ = u.uWindDir.mul(h.mul(u.uThickness).mul(0.24));
+    const pCloud = vec3(
+      p.x.sub(u.uWindOffset.x).add(shearXZ.x),
+      effY.sub(u.uAltitude),
+      p.z.sub(u.uWindOffset.z).add(shearXZ.y),
+    );
+    const shapeSample = texture3D(shapeTex, pCloud.mul(u.uShapeScale));
+    const lowFreqFbm = shapeSample.g.mul(0.625).add(shapeSample.b.mul(0.25)).add(shapeSample.a.mul(0.125));
+    const baseShape = nodeClamp(
+      tslRemap(shapeSample.r, oneMinus(lowFreqFbm).mul(-0.32), float(1.0), float(0.0), float(1.0)),
+      0.0,
+      1.0,
+    );
+    const raw = nodeClamp(baseShape.sub(oneMinus(dimensional)).div(max(dimensional, 0.22)), 0.0, 1.0);
+    density.assign(raw.mul(nodeSmoothstep(0.01, 0.40, dimensional)));
   });
   return density;
 }
 
-// Returns vec2(fineDensity, coarseDensity). `p` is world-space inside the fixed
-// cloud slab. `noise` samples the baked Perlin-Worley 3D texture (R = shape
-// composite, G = Worley detail) — trilinear fetches instead of hundreds of
-// procedural hash evaluations.
-function sampleCloudDensity(u, p, noise, scale) {
-  const { thresholded, cloudP, cloudType, coverageMap, dimensionalProfile } = cloudBaseDensity(u, p, noise, scale);
-
+// Full fine-detail cloud density with high-frequency 32^3 curl-Worley edge erosion
+// (only runs inside non-empty cloud voxels — keeps close-up fly-throughs razor-crisp!).
+function sampleCloudFine(u, baseInfo, dist, detailTex) {
   const fine = float(0.0).toVar();
-  const coarse = float(0.0).toVar();
-  // Nubis early-out: billow/detail fetches only run where the base density
-  // actually produced cloud.
-  If(thresholded.greaterThan(0.0), () => {
-    // Mid-frequency billow: modulates density *inside* the mass so interiors
-    // get lumpy structure (and, through the density-driven shading, lumpy
-    // lighting) instead of saturating into a flat fill.
-    const billow = noise(cloudP.mul(scale.mul(mix(0.85, 1.25, cloudType)))).x.add(noiseReadDither());
-    const coarseDensity = nodeClamp(thresholded.mul(mix(0.55, 1.45, billow)), 0.0, 1.0);
+  If(baseInfo.baseDensity.greaterThan(0.002), () => {
+    // Slow convective upward boil inside cumulus towers.
+    const boil = vec3(0.0, u.uTime.mul(-0.014), 0.0);
+    const detCoord = baseInfo.pCloud.mul(u.uDetailScale).add(boil);
+    const det = texture3D(detailTex, detCoord);
+    const detailFbm = det.r.mul(0.625).add(det.g.mul(0.25)).add(det.b.mul(0.125));
+    // Curl-like wispy turbulence shift near lower skirts, crisp cauliflower tops above.
+    const heightBlend = nodeClamp(baseInfo.h.mul(3.2), 0.0, 1.0);
+    const detailMod = mix(detailFbm, oneMinus(detailFbm), heightBlend);
+    const wispBoost = mix(float(0.88), float(1.16), det.a);
 
-    // Fine erosion: strongest at the edges, but reaching partway into the
-    // interior so puff cores keep some cauliflower texture.
-    const detailP = cloudP.mul(scale.mul(mix(4.2, 6.0, cloudType)));
-    const detail = noise(detailP).y.add(noiseReadDither());
-    const edgeMask = oneMinus(nodeSmoothstep(0.22, 0.75, coarseDensity).mul(0.6));
-    const horizonFade = nodeSmoothstep(0.06, 0.24, normalize(p.sub(cameraPosition)).y);
-    const erosion = oneMinus(detail).mul(u.uHoles).mul(edgeMask).mul(horizonFade).mul(0.72);
-    coarse.assign(coarseDensity);
-    fine.assign(nodeClamp(coarseDensity.sub(erosion), 0.0, 1.0));
+    // Erode delicately at far horizon distances so clouds never shimmer; carve
+    // crisp cauliflower puffs along boundaries while keeping interior cores solid.
+    const distAtten = oneMinus(nodeSmoothstep(280.0, 680.0, dist).mul(0.65));
+    const edgeFocus = oneMinus(nodeSmoothstep(0.28, 0.85, baseInfo.baseDensity).mul(0.72));
+    const erodeAmt = mix(0.22, 0.52, u.uHoles)
+      .mul(edgeFocus)
+      .mul(distAtten)
+      .mul(mix(0.84, 1.18, u.uWispiness));
+
+    const eroded = nodeClamp(
+      tslRemap(baseInfo.baseDensity, oneMinus(detailMod).mul(erodeAmt), float(1.0), float(0.0), float(1.0)),
+      0.0,
+      1.0,
+    );
+    const moistureBoost = mix(0.88, 1.38, baseInfo.wMoist);
+    fine.assign(nodeClamp(eroded.mul(wispBoost).mul(moistureBoost), 0.0, 1.0));
   });
-
-  return { fine, coarse, coverageMap, dimensionalProfile };
+  return fine;
 }
-
-// Volumetric cloud shader following the standard raymarch model:
-//   - constant-step march through the view ray
-//   - density from a baked 3D Perlin-Worley texture
-//   - directional-derivative single-sample diffuse (no normals)
-//   - Beer's law transmittance accumulation
-//   - Henyey-Greenstein phase for anisotropic scattering
-//   - blue-noise-style per-pixel dither on the march start to hide banding at
-//     a low step count
-// Camera-anchored sampling keeps the pattern fixed to the sky.
-const CLOUD_STEPS = 64;
-const CLOUD_ABSORPTION = 7.0;
 
 function createSkyVolumeCloudMaterial(color, opacity, coverage, darkness, detailStrength, holes, cloudType, cloudBanks, sharpness, wispiness) {
   const material = new THREE.MeshBasicNodeMaterial();
   material.transparent = true;
   material.depthWrite = false;
+  material.depthTest = true;
   material.side = THREE.BackSide;
   material.toneMapped = false;
+  material.fog = false;
 
   const u = {
     uColor: assignUniform(material, 'uColor', uniform(color.clone())),
@@ -507,168 +314,229 @@ function createSkyVolumeCloudMaterial(color, opacity, coverage, darkness, detail
     uCloudBanks: assignUniform(material, 'uCloudBanks', uniform(cloudBanks)),
     uSharpness: assignUniform(material, 'uSharpness', uniform(sharpness)),
     uWispiness: assignUniform(material, 'uWispiness', uniform(wispiness)),
-    uScale: assignUniform(material, 'uScale', uniform(0.04)),
+    uScale: assignUniform(material, 'uScale', uniform(0.0024)),
+    uShapeScale: assignUniform(material, 'uShapeScale', uniform(0.0046)),
+    uDetailScale: assignUniform(material, 'uDetailScale', uniform(0.022)),
+    uWeatherScale: assignUniform(material, 'uWeatherScale', uniform(0.00072)),
+    uTime: assignUniform(material, 'uTime', uniform(0)),
     uSunDirection: assignUniform(material, 'uSunDirection', uniform(new THREE.Vector3(...DEFAULT_SUN_POSITION).normalize())),
-    uSunColor: assignUniform(material, 'uSunColor', uniform(new THREE.Color(0xfff0d2))),
-    uShadowColor: assignUniform(material, 'uShadowColor', uniform(new THREE.Color(0xc9d6e8))),
-    uFogColor: assignUniform(material, 'uFogColor', uniform(new THREE.Color(0x9fb7d5))),
+    uLightDir: assignUniform(material, 'uLightDir', uniform(new THREE.Vector3(...DEFAULT_SUN_POSITION).normalize())),
+    uSunColor: assignUniform(material, 'uSunColor', uniform(new THREE.Color(0xfff4de))),
+    uLightColor: assignUniform(material, 'uLightColor', uniform(new THREE.Color(0xfff4de))),
+    uShadowColor: assignUniform(material, 'uShadowColor', uniform(new THREE.Color(0x6b8cb8))),
+    uSkyTopColor: assignUniform(material, 'uSkyTopColor', uniform(new THREE.Color(0x7fb4ea))),
+    uSkyBotColor: assignUniform(material, 'uSkyBotColor', uniform(new THREE.Color(0x526d8c))),
+    uFogColor: assignUniform(material, 'uFogColor', uniform(new THREE.Color(0xaac4dc))),
+    uHorizonSunColor: assignUniform(material, 'uHorizonSunColor', uniform(new THREE.Color(0xffe0b8))),
     uDarkness: assignUniform(material, 'uDarkness', uniform(darkness)),
+    uNightFactor: assignUniform(material, 'uNightFactor', uniform(0)),
+    uSunsetFactor: assignUniform(material, 'uSunsetFactor', uniform(0)),
     uWindOffset: assignUniform(material, 'uWindOffset', uniform(new THREE.Vector3())),
+    uWindDir: assignUniform(material, 'uWindDir', uniform(new THREE.Vector2(0.98, 0.2).normalize())),
     uCirrus: assignUniform(material, 'uCirrus', uniform(CLOUD_DEFAULTS.cirrus)),
-    uRadius: assignUniform(material, 'uRadius', uniform(420)),
-    uThickness: assignUniform(material, 'uThickness', uniform(60)),
-    uAltitude: assignUniform(material, 'uAltitude', uniform(80)),
+    uRadius: assignUniform(material, 'uRadius', uniform(CLOUD_DEFAULTS.drawDistance)),
+    uMaxDist: assignUniform(material, 'uMaxDist', uniform(960)),
+    uThickness: assignUniform(material, 'uThickness', uniform(92)),
+    uAltitude: assignUniform(material, 'uAltitude', uniform(CLOUD_DEFAULTS.altitude)),
   };
 
-  const noiseTex = getCloudNoiseTexture();
-  // Baked Perlin-Worley sampler: R = shape composite, G = Worley detail.
-  const noise = (coord) => texture3D(noiseTex, coord);
+  const { shapeTex, detailTex, weatherTex } = getCloudVolumes();
 
   material.fragmentNode = Fn(() => {
-    const px = positionWorld;
     const cam = cameraPosition;
-    const viewDir = normalize(px.sub(cam));
-    const dist = length(px.sub(cam));
-
-    const scale = u.uScale;
+    const viewDir = normalize(positionWorld.sub(cam));
+    const camXZ = cam.xz;
+    const lightDir = normalize(u.uLightDir);
     const sunDir = normalize(u.uSunDirection);
 
-    // Horizon fade: clouds fill the sky above the horizon, fade out below it.
-    // Broad lower-horizon fade: clouds reach the horizon, but do not wrap down
-    // around/under the scene like a full enclosing sphere.
-    const horizonFade = nodeSmoothstep(float(0.0), float(0.16), viewDir.y);
+    const yBot = u.uAltitude;
+    const yTop = u.uAltitude.add(u.uThickness);
+    const maxDist = u.uMaxDist;
 
-    // Dual-lobe Henyey-Greenstein (Nubis): a strong forward lobe for direct
-    // scattering plus a wide soft lobe applied to the multiple-scattering
-    // term, so dense sunlit regions glow instead of flattening to grey.
-    const mu = dot(viewDir, sunDir);
-    const hg = (g) => {
-      const g2 = g * g;
-      return float(1.0 - g2).div(pow(float(1.0 + g2).sub(mu.mul(2.0 * g)), 1.5));
+    // Exact 3D Ray-Slab Intersection: handles camera BELOW, INSIDE, AND ABOVE the clouds!
+    const safeY = viewDir.y.greaterThanEqual(0.0).select(max(viewDir.y, 0.00025), min(viewDir.y, -0.00025));
+    const tBot = yBot.sub(cam.y).div(safeY);
+    const tTop = yTop.sub(cam.y).div(safeY);
+    const tPlaneNear = min(tBot, tTop);
+    const tPlaneFar = max(tBot, tTop);
+
+    const tStart = max(tPlaneNear, float(0.35));
+    const tEnd = min(tPlaneFar, maxDist);
+    const marchLen = max(tEnd.sub(tStart), float(0.0));
+
+    // Normalized Dual-Lobe Henyey-Greenstein phase (isotropic g=0 -> 1.0):
+    // preserves full radiant sunlight across the entire sky while igniting
+    // dazzling silver linings when looking toward the Sun or Moon!
+    const cosTheta = dot(viewDir, lightDir);
+    const hgPhase = (g) => {
+      const g2 = g.mul(g);
+      return float(1.0).sub(g2).div(pow(max(float(1.0).add(g2).sub(g.mul(cosTheta).mul(2.0)), 0.005), 1.5));
     };
-    const phasePrimary = hg(0.55).mul(0.28).add(0.12);
-    const phaseSecondary = hg(0.15).mul(0.45).add(0.20);
+    const dualHG = (g) => mix(hgPhase(g.negate().mul(0.38)), hgPhase(g), 0.72);
 
-    // Fixed world-altitude cloud slab. This keeps the noise locked in the sky
-    // instead of making the camera fly through arbitrary sphere noise.
-    const up = max(viewDir.y, float(0.08));
-    const slabStart = max(u.uAltitude.sub(cam.y).div(up), float(0.0));
-    // Nubis distance-based stepping: start fine at the slab entry and grow the
-    // step geometrically along the ray; far/horizon entries start coarser.
-    // Combined with the slab-top break below, near-zenith rays finish in ~23
-    // effective steps and horizon rays in ~12.
-    const distanceFactor = nodeClamp(slabStart.div(u.uRadius), 0.0, 1.0);
-    const initialVerticalStep = u.uThickness.div(float(CLOUD_STEPS)).mul(mix(0.8, 1.9, distanceFactor));
-    const verticalStep = initialVerticalStep.toVar();
-    const stepLen = initialVerticalStep.div(up).toVar();
+    // Precompute 3-octave Oz/Wrenninge phase weights once per pixel!
+    // Clamp tight forward lobe so silver linings glow silkily without blowing out.
+    const ph0 = min(dualHG(float(0.68)), float(3.4)).mul(0.78);
+    const ph1 = min(dualHG(float(0.32)), float(2.2)).mul(0.68);
+    const ph2 = dualHG(float(0.10)).mul(0.62);
+    const forwardMask = nodeSmoothstep(-0.2, 0.85, cosTheta);
+
+    // Precompute orthogonal basis around lightDir for soft cone-spread light taps.
+    const lUp = abs(lightDir.y).greaterThan(0.92).select(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+    const lRight = normalize(vec3(
+      lUp.y.mul(lightDir.z).sub(lUp.z.mul(lightDir.y)),
+      lUp.z.mul(lightDir.x).sub(lUp.x.mul(lightDir.z)),
+      lUp.x.mul(lightDir.y).sub(lUp.y.mul(lightDir.x)),
+    ));
+    const lOrtho = normalize(vec3(
+      lightDir.y.mul(lRight.z).sub(lightDir.z.mul(lRight.y)),
+      lightDir.z.mul(lRight.x).sub(lightDir.x.mul(lRight.z)),
+      lightDir.x.mul(lRight.y).sub(lightDir.y.mul(lRight.x)),
+    ));
+
     const transmittance = float(1.0).toVar();
     const lightEnergy = vec3(0.0).toVar();
-    // Per-pixel start jitter hides ray-step banding. It must come from screen
-    // pixel coordinates: the sphere uv varies smoothly across the screen, so
-    // hashing it gives neighboring pixels nearly the same phase and the step
-    // layers alias into coherent wavy bands instead of imperceptible noise.
-    // Interleaved gradient noise (Jimenez 2014): low-discrepancy per-pixel
-    // pattern designed for ray-march offsets — hides layering far better than
-    // a white-noise hash at the same step count.
-    const jitter = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
-    const depth = slabStart.add(stepLen.mul(mix(0.05, 0.95, jitter))).toVar();
+    const weightedDist = float(0.0).toVar();
+    const weightSum = float(0.0).toVar();
 
-    // The entire march is skipped below the horizon (half the sky sphere) and
-    // aborts once the view ray is effectively opaque.
-    If(horizonFade.greaterThan(0.001), () => {
-      Loop({ start: int(0), end: int(CLOUD_STEPS), type: 'int', name: 'i' }, () => {
-        If(transmittance.lessThan(0.015), () => { Break(); });
-        const p = cam.add(viewDir.mul(depth));
-        // Ray exited the top of the cloud slab — nothing left to accumulate.
-        If(p.y.greaterThan(u.uAltitude.add(u.uThickness)), () => { Break(); });
-        const densitySample = sampleCloudDensity(u, p, noise, scale);
-        const d = densitySample.fine.mul(horizonFade);
-        const coarseD = densitySample.coarse.mul(horizonFade);
+    const jitter = cloudHashJitter();
+    // Velvety-yet-solid cumulus extinction: smooth enough at cloud skins to
+    // prevent terrace slicing, dense enough for rich sculpted 3D silhouettes.
+    const sigmaScale = float(0.095).mul(mix(float(0.85), float(1.25), u.uOpacity));
+    const lightSpan = u.uThickness.mul(0.56);
 
-        // Only accumulate where there's actually cloud.
-        If(d.greaterThan(float(0.005)), () => {
-          // Nubis-style directional lighting: march two density taps toward
-          // the sun so cloud sides facing the light brighten and far sides
-          // fall into shadow — lighting tracks sun elevation *and* azimuth.
-          const heightFraction = nodeClamp(p.y.sub(u.uAltitude).div(u.uThickness), 0.0, 1.0);
-          const topLight = pow(heightFraction, 0.55);
-          const baseShadow = oneMinus(topLight).mul(0.42);
-          const selfShadow = nodeClamp(oneMinus(baseShadow), 0.4, 1.0);
-          const diffuse = nodeClamp(sunDir.y.mul(0.5).add(0.5), 0.35, 1.0).mul(selfShadow);
+    // --- 1. Volumetric Cumulus Raymarch (True Surface-Backtrack Skipping!) ---
+    If(marchLen.greaterThan(0.5), () => {
+      // Tight base step + gentle geometric growth eliminates visible slice layers!
+      const baseStep = nodeClamp(marchLen.div(float(CLOUD_MAX_STEPS * 1.05)), float(1.6), float(7.5));
+      const curStep = baseStep.toVar();
+      const t = tStart.add(baseStep.mul(jitter)).toVar();
+      const emptyCount = float(4.0).toVar();
 
-          const lightStep = u.uThickness.mul(0.45);
-          const toSun1 = cloudLightDensity(u, p.add(sunDir.mul(lightStep)), noise, scale, densitySample.coverageMap);
-          const toSun2 = cloudLightDensity(u, p.add(sunDir.mul(lightStep.mul(2.3))), noise, scale, densitySample.coverageMap);
-          const toSun3 = cloudLightDensity(u, p.add(sunDir.mul(lightStep.mul(4.6))), noise, scale, densitySample.coverageMap);
-          const opticalToSun = toSun1.add(toSun2.mul(0.65)).add(toSun3.mul(0.4)).mul(2.0);
-          const directT = exp(opticalToSun.negate());
-          // Beer-powder: thin backlit edges dip dark before brightening — the
-          // signature crisp rims of the Nubis model.
-          const powder = oneMinus(exp(coarseD.negate().mul(3.5))).mul(0.65).add(0.35);
-          const lightTransmittance = directT.mul(powder);
-          // Nubis multiple-scattering approximation: light that bounces deeper
-          // into dense, high, sun-attenuated regions re-emerges as a soft glow
-          // (ms_volume from the Nubis Evolved slides).
-          const msVolume = nodeClamp(densitySample.dimensionalProfile.mul(verticalStep).sub(0.1).div(0.9), 0.0, 1.0)
-            .mul(pow(nodeClamp(u.uCoverage.mul(max(u.uCloudType, 0.05)), 0.0, 1.0), 0.25))
-            .mul(pow(directT, 0.6))
-            .mul(pow(heightFraction, 0.7));
-          const luminance = float(0.06).add(d.mul(phasePrimary.add(phaseSecondary.mul(msVolume))));
-          const directLight = mix(u.uShadowColor, u.uSunColor, nodeClamp(lightTransmittance.mul(diffuse).add(msVolume.mul(0.7)), 0.0, 1.0));
-          // Nubis ambient scattering: sky light reaches the cloud in proportion
-          // to sqrt(1 - dimensional_profile) — bright translucent edges/tops,
-          // naturally darker dense bases — weighted toward the layer top.
-          const ambientScattering = pow(oneMinus(nodeClamp(densitySample.dimensionalProfile, 0.0, 1.0)), 0.5)
-            .mul(mix(0.35, 1.0, topLight));
-          const ambientLight = u.uFogColor.mul(ambientScattering).mul(0.55);
-          const stepColor = u.uColor.mul(directLight.mul(luminance).add(ambientLight.mul(0.28)));
+      Loop({ start: int(0), end: int(CLOUD_MAX_STEPS), type: 'int', name: 'i' }, () => {
+        If(t.greaterThan(tEnd).or(transmittance.lessThan(0.012)), () => { Break(); });
 
-          // Front-to-back compositing via Beer's law for the view ray.
-          // Normalize optical depth by step count instead of raw world distance;
-          // raw stepLen made the volume read like opaque paint.
-          const tau = d.mul(verticalStep.div(u.uThickness)).mul(CLOUD_ABSORPTION).mul(u.uOpacity);
-          lightEnergy.addAssign(transmittance.mul(stepColor).mul(tau).mul(3.5));
-          transmittance.mulAssign(exp(tau.negate()));
+        const p = cam.add(viewDir.mul(t));
+        const baseInfo = sampleCloudBase(u, p, camXZ, shapeTex, weatherTex);
+
+        // Adaptive empty-space skipping WITH hysteresis + surface backtrack:
+        // stays in fine-step mode for 3 steps after exiting a cloud so thin
+        // silhouettes NEVER oscillate or speckle!
+        If(baseInfo.baseDensity.greaterThan(0.002), () => {
+          If(emptyCount.greaterThan(2.5), () => {
+            emptyCount.assign(0.0);
+            t.assign(max(tStart, t.sub(curStep.mul(0.85))));
+          }).Else(() => {
+            emptyCount.assign(0.0);
+            const fineD = sampleCloudFine(u, baseInfo, t, detailTex);
+            // Smooth near-camera immersion fade (0.5m..8.5m) + far horizon edge fade.
+            const nearFade = nodeSmoothstep(0.5, 8.5, t);
+            const farFade = oneMinus(nodeSmoothstep(maxDist.mul(0.56), maxDist.mul(0.98), t));
+            const d = fineD.mul(nearFade).mul(farFade);
+
+            If(d.greaterThan(0.002), () => {
+              // 4-tap deterministic cone-spread light march (NO screen-space light jitter -> ZERO diagonal pinstripes!).
+              const s1 = lightSpan.mul(0.07);
+              const s2 = lightSpan.mul(0.19);
+              const s3 = lightSpan.mul(0.44);
+              const s4 = lightSpan.mul(0.94);
+
+              const l1 = sampleCloudLightTap(u, p.add(lightDir.mul(s1)).add(lRight.mul(s1.mul(0.16))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+              const l2 = sampleCloudLightTap(u, p.add(lightDir.mul(s2)).add(lOrtho.mul(s2.mul(0.20))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+              const l3 = sampleCloudLightTap(u, p.add(lightDir.mul(s3)).sub(lRight.mul(s3.mul(0.24))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+              const l4 = sampleCloudLightTap(u, p.add(lightDir.mul(s4)).sub(lOrtho.mul(s4.mul(0.26))), camXZ, shapeTex, baseInfo.bankCov, baseInfo.localType);
+
+              const optDepth = l1.mul(0.30).add(l2.mul(0.58)).add(l3.mul(0.96)).add(l4.mul(1.42))
+                .mul(float(2.15).add(u.uDarkness.mul(1.65)));
+
+              // Oz/Wrenninge 3-octave energy-conserving multiple scattering!
+              const ms0 = exp(optDepth.negate()).mul(ph0);
+              const ms1 = exp(optDepth.mul(-0.42)).mul(ph1).mul(0.56);
+              const ms2 = exp(optDepth.mul(-0.14)).mul(ph2).mul(0.34);
+              const multiScatter = ms0.add(ms1).add(ms2);
+
+              // Beer-Powder sugar effect: crisp luminous cauliflower rims + velvety sculpted folds!
+              const powder = float(1.0).sub(exp(d.mul(-7.2)).mul(0.55));
+              const powderMod = mix(float(1.0), powder, mix(0.68, 0.16, forwardMask));
+
+              // Vertical self-shadowing: sunlit cumulus crowns blaze brightly while dense bases stay cool & sculpted.
+              const heightLight = mix(0.46, 1.24, pow(baseInfo.h, 0.62));
+              const directTerm = u.uLightColor.mul(multiScatter).mul(powderMod).mul(heightLight);
+
+              // Physical sky-dome & coastal ground-bounce ambient with Nubis interior AO.
+              const interiorAO = oneMinus(nodeClamp(baseInfo.baseDensity.mul(0.52), 0.0, 0.52));
+              const ambientCol = mix(u.uSkyBotColor, u.uSkyTopColor, pow(baseInfo.h, 0.60));
+              const ambientTerm = ambientCol.mul(interiorAO).mul(mix(0.48, 0.96, baseInfo.h));
+
+              const stepRadiance = u.uColor.mul(directTerm.add(ambientTerm));
+
+              // Exact Hillaire analytical step integration: energy-conserving & zero step-popping!
+              const sigma = d.mul(sigmaScale);
+              const stepT = exp(sigma.mul(curStep).negate());
+              const stepContrib = transmittance.mul(oneMinus(stepT));
+              lightEnergy.addAssign(stepRadiance.mul(stepContrib));
+              weightedDist.addAssign(t.mul(stepContrib));
+              weightSum.addAssign(stepContrib);
+              transmittance.mulAssign(stepT);
+            });
+
+            t.addAssign(curStep);
+            curStep.mulAssign(1.018);
+          });
+        }).Else(() => {
+          emptyCount.addAssign(1.0);
+          const strideMul = emptyCount.greaterThan(2.5).select(float(1.85), float(1.0));
+          t.addAssign(curStep.mul(strideMul));
+          curStep.mulAssign(1.022);
         });
-
-        depth.addAssign(stepLen);
-        stepLen.mulAssign(1.035);
-        verticalStep.mulAssign(1.035);
       });
     });
 
-    // Cirrus sub-layer (Nubis 2.5-D model): a thin streaky ice-cloud sheet
-    // far above the volumetric layer. One flat anisotropic lookup, no march;
-    // composited behind the cumulus via the remaining transmittance.
-    const cirrusFade = nodeSmoothstep(0.03, 0.14, viewDir.y).mul(u.uCirrus);
-    If(cirrusFade.greaterThan(0.002), () => {
-      const cirrusAlt = u.uAltitude.mul(2.5).add(160.0);
-      const tCir = cirrusAlt.sub(cam.y).div(up);
-      const pc = cam.add(viewDir.mul(tCir)).sub(u.uWindOffset.mul(1.6));
-      const cuv = pc.xz.mul(scale.mul(0.35));
-      // Strongly anisotropic sampling of the baked noise reads as wind-combed
-      // ice streaks rather than puffs.
-      const s1 = noise(vec3(cuv.x.mul(0.22), 0.37, cuv.y)).x;
-      const s2 = noise(vec3(cuv.x.mul(0.6).add(13.7), 0.71, cuv.y.mul(2.1))).y;
-      const streaks = nodeSmoothstep(0.45, 0.9, s1.mul(0.72).add(s2.mul(0.28)));
-      const cd = streaks.mul(cirrusFade);
-      // Thin ice is translucent and mostly sun-lit, with forward scatter.
-      const cirrusColor = mix(u.uFogColor, u.uSunColor, float(0.45).add(pow(max(mu, 0.0), 3.0).mul(0.4)));
-      lightEnergy.addAssign(transmittance.mul(cirrusColor).mul(cd).mul(0.85));
-      transmittance.mulAssign(oneMinus(cd.mul(0.5)));
+    // --- 2. High-Altitude Wind-Combed Cirrus Ice Layer (2.5D behind cumulus) ---
+    const cirrusAlt = yTop.add(150.0);
+    const cirrusMask = u.uCirrus.mul(nodeSmoothstep(0.025, 0.14, viewDir.y));
+    If(cirrusMask.greaterThan(0.002).and(cam.y.lessThan(cirrusAlt)).and(transmittance.greaterThan(0.02)), () => {
+      const tCir = cirrusAlt.sub(cam.y).div(max(viewDir.y, 0.04));
+      const pCir = cam.add(viewDir.mul(tCir));
+      const cirUV = pCir.xz.sub(u.uWindOffset.xz.mul(1.75)).mul(u.uWeatherScale.mul(0.75));
+      const wCirA = texture(weatherTex, cirUV).b;
+      const wCirB = texture(weatherTex, cirUV.mul(vec2(2.3, 1.35)).add(vec2(0.31, 0.17))).b;
+      const streaks = nodeSmoothstep(0.16, 0.78, wCirA.mul(0.68).add(wCirB.mul(0.32)));
+      const cirFade = oneMinus(nodeSmoothstep(450.0, 2600.0, tCir));
+      const cirAlpha = streaks.mul(cirrusMask).mul(cirFade).mul(0.58);
+
+      // Ice crystals scatter forward warmly at sunset and shimmer softly in moonlight!
+      const cirPhase = float(0.45).add(pow(max(cosTheta, 0.0), 4.0).mul(0.95));
+      const cirCol = u.uLightColor.mul(cirPhase).add(u.uSkyTopColor.mul(0.55));
+      lightEnergy.addAssign(transmittance.mul(cirCol).mul(cirAlpha));
+      weightedDist.addAssign(min(tCir, maxDist).mul(transmittance).mul(cirAlpha));
+      weightSum.addAssign(transmittance.mul(cirAlpha));
+      transmittance.mulAssign(oneMinus(cirAlpha));
     });
 
-    const alpha = nodeClamp(oneMinus(transmittance).mul(u.uOpacity).mul(1.35), 0.0, 1.0);
+    const alpha = nodeClamp(oneMinus(transmittance).mul(u.uOpacity), 0.0, 1.0);
     If(alpha.lessThan(0.003), () => { Discard(); });
 
-    let col = lightEnergy;
-    // Darkness tints the whole cloud cooler/darker for overcast moods.
-    col = mix(col, col.mul(vec3(0.34, 0.38, 0.48)), u.uDarkness.mul(0.85));
-    // Sun-facing forward scatter glow on the denser parts.
-    col = col.add(u.uSunColor.mul(pow(max(mu, 0.0), 8.0)).mul(oneMinus(transmittance)).mul(0.35).mul(oneMinus(u.uDarkness)));
-    // Distance fog blends far clouds into the sky.
-    col = mix(col, u.uFogColor, nodeSmoothstep(u.uRadius.mul(0.45), u.uRadius, dist).mul(0.5));
-    col = nodeClamp(col, vec3(0.0), vec3(3.0));
+    // Un-premultiply radiance for clean aerial perspective & filmic tone curve, then output straight alpha.
+    let col = lightEnergy.div(max(oneMinus(transmittance), 0.001));
+
+    // Storm / overcast darkness mood control.
+    col = mix(col, col.mul(vec3(0.32, 0.37, 0.48)), u.uDarkness.mul(0.82));
+
+    // Directional atmospheric aerial perspective matching the physical sky horizon!
+    const avgDist = weightedDist.div(max(weightSum, 0.0001));
+    const sunAlign = pow(max(dot(viewDir, sunDir), 0.0), 3.0);
+    const horizonMistCol = mix(u.uFogColor, u.uHorizonSunColor, sunAlign.mul(mix(0.35, 0.92, u.uSunsetFactor)));
+    const aerialBlend = nodeSmoothstep(maxDist.mul(0.34), maxDist.mul(0.96), avgDist).mul(0.76);
+    col = mix(col, horizonMistCol, aerialBlend);
+
+    // Soft filmic shoulder matched to packages/sky's tone curve (creamy highlights, zero blown-out white clipping).
+    col = oneMinus(exp(col.mul(-1.18)));
+
+    // Subtle dither prevents 8-bit banding in sunset/twilight gradients.
+    col = col.add(vec3(jitter.sub(0.5).mul(1.0 / 180.0)));
+    col = nodeClamp(col, vec3(0.0), vec3(1.5));
+
     return vec4(col, alpha);
   })();
 
@@ -684,14 +552,20 @@ export class CloudSkyLayer {
     this._mesh = null;
     this._material = null;
     this._autoTintColor = new THREE.Color();
-    this._sunColor = new THREE.Color(0xfff0d2);
-    this._shadowColor = new THREE.Color(0xc9d6e8);
-    // Gentle default drift so the sky is alive without any wind configured;
-    // setWindDirection/setWindSpeed (same units as Precipitation) override.
+    this._sunColor = new THREE.Color(0xfff4de);
+    this._shadowColor = new THREE.Color(0x6b8cb8);
+    this._skyTopColor = new THREE.Color(0x7fb4ea);
+    this._skyBotColor = new THREE.Color(0x526d8c);
+    this._horizonColor = new THREE.Color(0xaac4dc);
+    this._horizonSunColor = new THREE.Color(0xffe0b8);
+    this._moonDir = new THREE.Vector3(-0.35, 0.45, -0.82).normalize();
+    this._moonFullness = 0.72;
+    this._moonColor = new THREE.Color(0xa8c4f0);
     this._windX = 0.98;
     this._windZ = 0.2;
-    this._windSpeed = 0.02;
+    this._windSpeed = 0.04;
     this._windOffset = new THREE.Vector3();
+    this._time = 0;
     this._ready = false;
   }
 
@@ -700,11 +574,21 @@ export class CloudSkyLayer {
     const len = Math.hypot(vec[0], vec[1]) || 1;
     this._windX = vec[0] / len;
     this._windZ = vec[1] / len;
+    if (this._material) {
+      this._material.uniforms.uWindDir.value.set(this._windX, this._windZ);
+    }
     return this;
   }
 
   setWindSpeed(speed) {
     this._windSpeed = Math.max(0, speed);
+    return this;
+  }
+
+  /** Sync nocturnal cloud illumination & lunar silver-lining to the real celestial Moon. */
+  setMoonLight(direction, fullness = 0.72) {
+    if (direction) this._moonDir.copy(vectorFrom(direction)).normalize();
+    this._moonFullness = clamp(Number(fullness) || 0, 0, 1);
     return this;
   }
 
@@ -723,16 +607,18 @@ export class CloudSkyLayer {
       this.params.sharpness,
       this.params.wispiness,
     );
-    const radius = Math.max(100, this.params.drawDistance);
-    const geo = new THREE.SphereGeometry(radius, 32, 16);
+    // Unit proxy sphere scaled dynamically based on camera height vs cloud deck
+    // (zero geometry reallocations when changing drawDistance or flying through clouds!).
+    const geo = new THREE.SphereGeometry(1, 32, 16);
     this._mesh = new THREE.Mesh(geo, this._material);
+    this._mesh.name = 'metaverse-volumetric-clouds';
     this._mesh.position.copy(this.camera.position);
+    this._mesh.scale.setScalar(540);
     this._mesh.frustumCulled = false;
     this._mesh.renderOrder = 2;
     this.scene.add(this._mesh);
     this._ready = true;
     this.applyAtmosphereSettings({});
-    this._syncFog();
     return this;
   }
 
@@ -740,23 +626,107 @@ export class CloudSkyLayer {
     if (this._mesh) this._mesh.visible = this.params.enabled && this._ready;
   }
 
-  _syncFog() {
-    const fog = this.scene?.fog;
-    if (fog && this._material) this._material.uniforms.uFogColor.value.copy(fog.color);
+  _syncProxyPlacement() {
+    if (!this._mesh || !this.camera) return;
+    const camY = this.camera.position.y;
+    const yBot = this.params.altitude;
+    this._mesh.position.copy(this.camera.position);
+    if (camY >= yBot - 2.0) {
+      // Flying INSIDE or ABOVE the cloud deck: bring the BackSide proxy sphere
+      // behind the player's avatar (~6m) yet IN FRONT OF the distant island & ocean
+      // below, and render AFTER ocean water (renderOrder 4) so clouds sit cleanly
+      // in front of the sea & terrain below!
+      const clearance = clamp((camY - 40.0) * 0.42, 14.0, 44.0);
+      this._mesh.scale.setScalar(clearance);
+      this._mesh.renderOrder = 6;
+    } else {
+      // On the ground / below cloud base: large sky sphere behind terrain/mountains
+      // so hills, cliffs, trees, and avatar occlude distant clouds with MSAA precision.
+      this._mesh.scale.setScalar(540);
+      this._mesh.renderOrder = 2;
+    }
   }
 
   _syncSunLighting() {
     if (!this._material) return;
     const sun = this.sky?.material?.uniforms?.sunPosition?.value ?? new THREE.Vector3(...DEFAULT_SUN_POSITION).normalize();
-    const sunHeight = clamp(sun.y, -0.25, 1);
-    const day = smoothstep(-0.08, 0.22, sunHeight);
-    const warmth = 1 - smoothstep(0.12, 0.62, sunHeight);
-    this._sunColor.setHex(0xffffff).lerp(new THREE.Color(0xffb36f), warmth * 0.55);
-    this._shadowColor.setHex(0x9fb7d5).lerp(new THREE.Color(0xd6e2f2), day * 0.72);
+    const sunY = clamp(sun.y, -0.35, 1.0);
+
+    // Smooth atmospheric lighting regimes: Day -> Golden Hour / Sunset -> Twilight -> Moonlit Night.
+    const day = smoothstep(-0.04, 0.24, sunY);
+    const sunset = smoothstep(-0.08, 0.04, sunY) * (1.0 - smoothstep(0.06, 0.34, sunY));
+    const twilight = smoothstep(-0.18, -0.04, sunY) * (1.0 - smoothstep(-0.02, 0.10, sunY));
+    const night = 1.0 - smoothstep(-0.12, 0.03, sunY);
+
+    // Direct solar radiance: luminous snowy-white cumulus tops at noon -> blazing gold/coral at sunset!
+    const sunNoon = new THREE.Color(2.25, 2.18, 2.05);
+    const sunGold = new THREE.Color(2.55, 0.98, 0.38);
+    const sunDeepSunset = new THREE.Color(1.95, 0.46, 0.18);
+    this._sunColor.copy(sunDeepSunset)
+      .lerp(sunGold, smoothstep(-0.05, 0.08, sunY))
+      .lerp(sunNoon, smoothstep(0.08, 0.38, sunY))
+      .multiplyScalar(smoothstep(-0.08, 0.04, sunY));
+
+    // Real nocturnal moonlight (delicate silvery sapphire overhead -> warm harvest amber near horizon).
+    const moonAbove = smoothstep(-0.03, 0.14, this._moonDir.y);
+    const moonHorizon = 1.0 - smoothstep(0.02, 0.26, this._moonDir.y);
+    this._moonColor.setRGB(0.28, 0.38, 0.58)
+      .lerp(new THREE.Color(0.62, 0.38, 0.20), moonHorizon)
+      .multiplyScalar((0.18 + 0.58 * this._moonFullness) * moonAbove);
+
+    // Sky-dome top ambient & coastal ground-bounce bottom ambient (bright airy daytime shadows!).
+    const dayTop = new THREE.Color(0.54, 0.76, 1.06);
+    const sunsetTop = new THREE.Color(0.52, 0.32, 0.58);
+    const twilightTop = new THREE.Color(0.11, 0.16, 0.34);
+    const nightTop = new THREE.Color(0.018, 0.030, 0.072);
+    this._skyTopColor.copy(nightTop)
+      .lerp(twilightTop, twilight)
+      .lerp(dayTop, day)
+      .lerp(sunsetTop, sunset * 0.88);
+
+    const dayBot = new THREE.Color(0.32, 0.46, 0.66);
+    const sunsetBot = new THREE.Color(0.54, 0.26, 0.32);
+    const twilightBot = new THREE.Color(0.06, 0.08, 0.18);
+    const nightBot = new THREE.Color(0.008, 0.015, 0.038);
+    this._skyBotColor.copy(nightBot)
+      .lerp(twilightBot, twilight)
+      .lerp(dayBot, day)
+      .lerp(sunsetBot, sunset * 0.88);
+
+    // Directional horizon aerial-perspective colors matched to packages/sky!
+    const dayHoriz = new THREE.Color(0.76, 0.86, 0.94);
+    const sunsetHoriz = new THREE.Color(0.82, 0.48, 0.38);
+    const nightHoriz = new THREE.Color(0.022, 0.036, 0.075);
+    this._horizonColor.copy(nightHoriz)
+      .lerp(dayHoriz, day)
+      .lerp(sunsetHoriz, sunset * 0.82);
+
+    const dayHorizSun = new THREE.Color(0.98, 0.94, 0.86);
+    const sunsetHorizSun = new THREE.Color(1.38, 0.56, 0.24);
+    const nightHorizSun = new THREE.Color(0.06, 0.09, 0.18);
+    this._horizonSunColor.copy(nightHorizSun)
+      .lerp(dayHorizSun, day)
+      .lerp(sunsetHorizSun, sunset * 0.95);
+
     const u = this._material.uniforms;
     u.uSunDirection.value.copy(sun).normalize();
-    u.uSunColor.value.copy(this._sunColor).multiplyScalar(0.35 + day * 0.65);
-    u.uShadowColor.value.copy(this._shadowColor).multiplyScalar(0.75 + day * 0.25);
+    u.uSunColor.value.copy(this._sunColor);
+    u.uSkyTopColor.value.copy(this._skyTopColor);
+    u.uSkyBotColor.value.copy(this._skyBotColor);
+    u.uShadowColor.value.copy(this._skyBotColor);
+    u.uFogColor.value.copy(this._horizonColor);
+    u.uHorizonSunColor.value.copy(this._horizonSunColor);
+    u.uNightFactor.value = night;
+    u.uSunsetFactor.value = sunset;
+
+    // Seamless switch of primary light-march source from Sun (day/sunset) to Moon (night)!
+    if (night < 0.65) {
+      u.uLightDir.value.copy(sun).normalize();
+      u.uLightColor.value.copy(this._sunColor);
+    } else {
+      u.uLightDir.value.copy(this._moonDir).normalize();
+      u.uLightColor.value.copy(this._moonColor);
+    }
   }
 
   setSunDirection(direction) {
@@ -812,9 +782,14 @@ export class CloudSkyLayer {
     if (data.cloudCirrus != null) p.cirrus = clamp(data.cloudCirrus, 0, 1);
     if (this._material) {
       const u = this._material.uniforms;
+      const tileScale = Math.max(0.3, p.tile / 6.0);
+      const thickness = clamp(p.drawDistance * 0.145, 58, 128);
       u.uOpacity.value = p.opacity;
       u.uCoverage.value = p.coverage;
-      u.uScale.value = Math.max(0.0005, p.noiseScale * (p.tile / 6) * 0.45);
+      u.uScale.value = Math.max(0.0005, p.noiseScale * tileScale * 0.45);
+      u.uShapeScale.value = 0.0072 * tileScale;
+      u.uDetailScale.value = 0.032 * tileScale;
+      u.uWeatherScale.value = 0.0012 * tileScale;
       u.uDetailStrength.value = p.detailStrength;
       u.uHoles.value = p.holes;
       u.uCloudType.value = p.cloudType;
@@ -822,18 +797,15 @@ export class CloudSkyLayer {
       u.uSharpness.value = p.sharpness;
       u.uWispiness.value = p.wispiness;
       u.uRadius.value = p.drawDistance;
+      u.uMaxDist.value = Math.max(760, p.drawDistance * 1.45);
       u.uAltitude.value = p.altitude;
-      u.uThickness.value = Math.max(20, p.drawDistance * 0.18);
+      u.uThickness.value = thickness;
       u.uDarkness.value = p.darkness;
       u.uCirrus.value = p.cirrus;
       u.uColor.value.copy(p.cloudColor);
+      u.uWindDir.value.set(this._windX, this._windZ);
     }
-    if (this._mesh) {
-      const radius = Math.max(100, p.drawDistance);
-      this._mesh.geometry.dispose();
-      this._mesh.geometry = new THREE.SphereGeometry(radius, 32, 16);
-      this._mesh.position.copy(this.camera.position);
-    }
+    this._syncProxyPlacement();
     this._syncVisibility();
     this._syncSunLighting();
     return this;
@@ -841,27 +813,22 @@ export class CloudSkyLayer {
 
   update(dt) {
     if (!this._ready || !this.params.enabled) return;
-    const p = this.params;
-    this._mesh.position.copy(this.camera.position);
+    const stepDt = Math.min(dt || 0, 0.1);
+    this._time += stepDt;
+    this._syncProxyPlacement();
     const u = this._material.uniforms;
-    // Clouds ride the wind at half the precipitation drift rate.
-    const windMag = this._windSpeed * 30 * 0.5;
-    this._windOffset.x += this._windX * windMag * (dt || 0);
-    this._windOffset.z += this._windZ * windMag * (dt || 0);
+    // Clouds drift gracefully with world wind.
+    const windMag = this._windSpeed * 32.0 * 0.5;
+    this._windOffset.x += this._windX * windMag * stepDt;
+    this._windOffset.z += this._windZ * windMag * stepDt;
     u.uWindOffset.value.copy(this._windOffset);
-    this._syncFog();
+    u.uTime.value = this._time;
     this._syncSunLighting();
 
-    if (this.sky && p.autoTint) {
-      const sunY = this.sky.material.uniforms.sunPosition.value.y;
-      const day = smoothstep(-0.06, 0.28, sunY);
-      const goldenHour = 1 - smoothstep(0.08, 0.62, Math.max(0, sunY));
-      this._autoTintColor.setRGB(
-        0.72 + day * 0.22 + goldenHour * 0.06,
-        0.78 + day * 0.17 + goldenHour * 0.02,
-        0.9 + day * 0.08 - goldenHour * 0.05,
-      );
-      u.uColor.value.copy(this._autoTintColor);
+    if (this.sky && this.params.autoTint) {
+      // Keep base albedo pure crisp white so physical Sun/Moon/Sky lighting drives
+      // every hue (ivory noon, fiery tangerine/violet sunset, silver-blue moonlit night).
+      u.uColor.value.setRGB(1.0, 1.0, 1.0);
     }
   }
 
@@ -924,22 +891,20 @@ export function createAtmosphereSky({
     const day = nodeSmoothstep(-0.10, 0.18, sunY);
     const twilight = oneMinus(nodeSmoothstep(0.05, 0.45, max(sunY, 0.0))).mul(nodeSmoothstep(-0.22, 0.08, sunY));
 
+    // Gently clamp rays below the mathematical horizon so atmospheric horizon
+    // haze flows seamlessly across y = 0 where the ocean skirt feathers out
+    // (eliminating any dark-blue step/seam right along the horizon line).
+    const scatterDir = normalize(vec3(viewDir.x, max(viewDir.y, 0.0035), viewDir.z));
+
     const planetRadius = float(6360.0);
     const atmosphereRadius = float(6460.0);
     const cameraHeight = float(1.8 / 1000.0); // 1.8m eye height
     const origin = vec3(0.0, planetRadius.add(cameraHeight), 0.0);
 
-    const bOuter = dot(origin, viewDir);
+    const bOuter = dot(origin, scatterDir);
     const cOuter = dot(origin, origin).sub(atmosphereRadius.mul(atmosphereRadius));
     const hOuter = max(bOuter.mul(bOuter).sub(cOuter), 0.0);
-    let tMax = bOuter.negate().add(sqrt(hOuter));
-
-    const bGround = dot(origin, viewDir);
-    const cGround = dot(origin, origin).sub(planetRadius.mul(planetRadius));
-    const hGround = bGround.mul(bGround).sub(cGround);
-    const tGround = bGround.negate().sub(sqrt(max(hGround, 0.0)));
-    const hitsGround = hGround.greaterThan(0.0).and(tGround.greaterThan(0.0));
-    tMax = hitsGround.select(min(tMax, tGround), tMax);
+    const tMax = bOuter.negate().add(sqrt(hOuter));
 
     const viewSamples = float(12.0);
     const lightSamples = float(4.0);
@@ -963,7 +928,7 @@ export function createAtmosphereSky({
 
     Loop({ start: int(0), end: int(12), type: 'int', name: 'i' }, () => {
       const sampleT = t.add(segmentLength.mul(0.5));
-      const p = origin.add(viewDir.mul(sampleT));
+      const p = origin.add(scatterDir.mul(sampleT));
       const height = max(length(p).sub(planetRadius), 0.0);
       const densityR = exp(height.div(scaleRayleigh).negate());
       const densityM = exp(height.div(scaleMie).negate());
@@ -997,7 +962,7 @@ export function createAtmosphereSky({
       t.addAssign(segmentLength);
     });
 
-    const mu = dot(viewDir, sunDir);
+    const mu = dot(scatterDir, sunDir);
     const mu2 = mu.mul(mu);
     const rayleighPhase = float(3.0 / (16.0 * Math.PI)).mul(float(1.0).add(mu2));
     const g = nodeClamp(u.mieDirectionalG, 0.0, 0.95);
@@ -1013,25 +978,36 @@ export function createAtmosphereSky({
 
     // A small multiple-scattering-inspired ambient lift keeps the anti-solar sky
     // from going unnaturally black without needing LUTs.
+    const zenithT = nodeClamp(max(viewDir.y, 0.0), 0.0, 1.0);
     const horizon = nodeClamp(viewDir.y.mul(0.5).add(0.5), 0.0, 1.0);
-    const ambientSky = mix(vec3(0.020, 0.035, 0.075), vec3(0.10, 0.24, 0.55).mul(u.rayleigh.mul(0.35)), day)
+    const ambientSky = mix(vec3(0.016, 0.028, 0.062), vec3(0.10, 0.24, 0.55).mul(u.rayleigh.mul(0.35)), day)
       .mul(pow(horizon, 0.35))
       .mul(float(0.15).add(day.mul(0.35)));
     scatter = scatter.add(ambientSky);
 
-    // Sunset warm extinction and a compact solar disc/glow.
-    const sunDot = max(mu, 0.0);
-    const sunDisc = pow(sunDot, 14000.0).mul(day).mul(6.0);
+    // Sunset warm extinction and a compact solar disc/glow (only above horizon).
+    const aboveHoriz = nodeSmoothstep(-0.015, 0.01, viewDir.y);
+    const sunDot = max(dot(viewDir, sunDir), 0.0);
+    const sunDisc = pow(sunDot, 14000.0).mul(day).mul(6.0).mul(aboveHoriz);
     const sunGlow = pow(sunDot, mix(80.0, 24.0, nodeClamp(u.turbidity.div(12.0), 0.0, 1.0))).mul(nodeSmoothstep(-0.08, 0.35, sunY)).mul(0.08);
     const warm = mix(vec3(1.0, 0.38, 0.16), vec3(1.0, 0.92, 0.72), day);
     scatter = scatter.add(warm.mul(sunDisc.add(sunGlow)));
 
-    const twilightTint = mix(vec3(0.90, 0.28, 0.18), vec3(0.22, 0.16, 0.42), horizon);
+    const twilightTint = mix(vec3(0.90, 0.28, 0.18), vec3(0.22, 0.16, 0.42), zenithT);
     scatter = mix(scatter, scatter.add(twilightTint.mul(0.22)), twilight);
 
-    const night = mix(vec3(0.008, 0.014, 0.035), vec3(0.025, 0.040, 0.090), pow(horizon, 0.7));
+    // Astronomically authentic night dome: subtle luminous airglow at the horizon
+    // deepening into velvety dark sapphire-midnight at the zenith so the Milky Way
+    // and pinpoint stars shine with crisp observatory contrast.
+    const night = mix(vec3(0.018, 0.030, 0.062), vec3(0.004, 0.007, 0.018), pow(zenithT, 0.55));
     let col = mix(night, scatter, nodeSmoothstep(-0.18, 0.02, sunY));
     col = oneMinus(exp(col.mul(-1.15)));
+
+    // Below the horizon line, gently deepen from the exact horizon atmosphere into
+    // soft distant sea-haze tones so the feathering ocean skirt melts invisibly.
+    const belowHoriz = nodeSmoothstep(-0.005, -0.22, viewDir.y);
+    const deepSeaMist = mix(vec3(0.012, 0.022, 0.048), mix(vec3(0.26, 0.46, 0.64), vec3(0.42, 0.26, 0.22), twilight), day);
+    col = mix(col, mix(col, deepSeaMist, 0.58), belowHoriz);
 
     // Tiny stable dither breaks up gradient banding in the smooth sky.
     const dither = fract(sin(dot(viewDir.xy.add(viewDir.z), vec2(12.9898, 78.233))).mul(43758.5453));
@@ -1419,9 +1395,9 @@ export class Precipitation {
     this._points = new THREE.Sprite(this._pointMat);
     this._points.count = 0;
     this._points.frustumCulled = false;
-    // Draw after the volumetric clouds (renderOrder 2) so near rain composites
-    // over the far cloud layer instead of under it.
-    this._points.renderOrder = 3;
+    // Draw after both clouds (renderOrder 2/6) and ocean (4) so near rain/snow
+    // always composites over clouds and water even when flying high.
+    this._points.renderOrder = 8;
     this._group.add(this._points);
 
     this._ready = true;

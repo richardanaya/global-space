@@ -168,10 +168,12 @@ export class MetaverseWebMCP {
 
 export async function installMetaverseWebMCP({
   terrain,
+  vegetation,
   player,
   camera,
   controls,
   skyEditor,
+  celestialBodies,
   clouds,
   precipitation,
   renderer,
@@ -417,25 +419,34 @@ export async function installMetaverseWebMCP({
     // --- Sky Entity ---
     mcp.registerEntity('sky', {
       type: 'sky',
-      description: 'Preetham atmospheric sky, sun angle, 2.5D clouds, and precipitation.',
+      description: 'Physical Rayleigh/Mie/Ozone atmospheric sky, sun angle, 3D volumetric clouds (ground-view & fly-through), and precipitation.',
       getState: () => ({
         elevation: skyEditor?.elevation ?? null,
         azimuth: skyEditor?.azimuth ?? null,
         exposure: renderer?.toneMappingExposure ?? null,
+        clouds: clouds ? clouds.getAtmosphereSettings() : null,
         precipitation: precipitation?.params?.type ?? 'none',
       }),
       tools: [
         {
           name: 'sky_set_state',
-          description: 'Set sun elevation/azimuth, exposure, cloud coverage/opacity, or weather precipitation.',
+          description: 'Set sun elevation/azimuth, exposure, volumetric cloud parameters (coverage, altitude, type, cirrus, darkness, opacity), or weather precipitation.',
           inputSchema: {
             type: 'object',
             properties: {
               elevation: { type: 'number', minimum: -20, maximum: 90 },
               azimuth: { type: 'number', minimum: -180, maximum: 180 },
               exposure: { type: 'number', minimum: 0.1, maximum: 2.0 },
-              cloudCoverage: { type: 'number', minimum: 0.2, maximum: 0.9 },
+              cloudsEnabled: { type: 'boolean' },
+              cloudCoverage: { type: 'number', minimum: 0.0, maximum: 1.2 },
               cloudOpacity: { type: 'number', minimum: 0, maximum: 1 },
+              cloudAltitude: { type: 'number', minimum: 55, maximum: 220 },
+              cloudType: { type: 'number', minimum: 0, maximum: 1 },
+              cloudBanks: { type: 'number', minimum: 0, maximum: 1 },
+              cloudCirrus: { type: 'number', minimum: 0, maximum: 1 },
+              cloudDarkness: { type: 'number', minimum: 0, maximum: 1 },
+              cloudHoles: { type: 'number', minimum: 0, maximum: 1 },
+              cloudDrawDistance: { type: 'number', minimum: 180, maximum: 900 },
               precipitation: { type: 'string', enum: ['none', 'rain', 'snow', 'hail'] },
             },
           },
@@ -451,8 +462,10 @@ export async function installMetaverseWebMCP({
             }
             if (clouds) {
               const cloudPatch = {};
-              if (typeof args.cloudCoverage === 'number') cloudPatch.cloudCoverage = args.cloudCoverage;
-              if (typeof args.cloudOpacity === 'number') cloudPatch.cloudOpacity = args.cloudOpacity;
+              if (typeof args.cloudsEnabled === 'boolean') cloudPatch.cloudsEnabled = args.cloudsEnabled;
+              for (const k of ['cloudCoverage', 'cloudOpacity', 'cloudAltitude', 'cloudType', 'cloudBanks', 'cloudCirrus', 'cloudDarkness', 'cloudHoles', 'cloudDrawDistance']) {
+                if (typeof args[k] === 'number') cloudPatch[k] = args[k];
+              }
               if (Object.keys(cloudPatch).length) clouds.applyAtmosphereSettings(cloudPatch);
             }
             if (typeof args.precipitation === 'string' && precipitation) {
@@ -462,8 +475,95 @@ export async function installMetaverseWebMCP({
               elevation: skyEditor?.elevation,
               azimuth: skyEditor?.azimuth,
               exposure: renderer?.toneMappingExposure,
+              clouds: clouds ? clouds.getAtmosphereSettings() : null,
               precipitation: precipitation?.params?.type,
             });
+          },
+        },
+      ],
+    }),
+
+    // --- Celestial Entity ---
+    mcp.registerEntity('celestial', {
+      type: 'celestial',
+      description: 'Telescope-grade procedural Moon, Milky Way with Great Rift dust lanes, 15k twinkling stars, planets (Mars, Venus, Jupiter, ringed Saturn), meteors, and aurora.',
+      getState: () => (celestialBodies ? { ...celestialBodies.settings } : null),
+      tools: [
+        {
+          name: 'celestial_set_state',
+          description: 'Configure Moon position/phase/size/glow, planets, twinkling stars, Milky Way intensity, shooting stars, and optional aurora.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              visible: { type: 'boolean' },
+              moonPhase: { type: 'number', minimum: 0, maximum: 1, description: '0 = new, 0.25 = first quarter, 0.5 = full, 0.75 = last quarter.' },
+              moonElevation: { type: 'number', minimum: -10, maximum: 85 },
+              moonAzimuth: { type: 'number', minimum: -180, maximum: 180 },
+              moonSize: { type: 'number', minimum: 6, maximum: 160 },
+              moonGlow: { type: 'number', minimum: 0, maximum: 1.5 },
+              moonHorizonBoost: { type: 'number', minimum: 0, maximum: 1.5 },
+              planetsVisible: { type: 'boolean' },
+              planetScale: { type: 'number', minimum: 0.25, maximum: 5 },
+              planetGlow: { type: 'number', minimum: 0, maximum: 2 },
+              starsVisible: { type: 'boolean' },
+              starOpacity: { type: 'number', minimum: 0, maximum: 1.5 },
+              starSize: { type: 'number', minimum: 0.15, maximum: 3 },
+              milkyWayIntensity: { type: 'number', minimum: 0, maximum: 2.5 },
+              meteorsEnabled: { type: 'boolean' },
+              auroraIntensity: { type: 'number', minimum: 0, maximum: 2.0 },
+            },
+          },
+          async execute(args = {}) {
+            if (!celestialBodies) return mcpResult({ error: 'celestialBodies unavailable' });
+            if (typeof args.visible === 'boolean') celestialBodies.setVisible(args.visible);
+            if (typeof args.moonPhase === 'number') celestialBodies.setMoonPhase(args.moonPhase);
+            const moonPatch = {};
+            for (const k of ['moonElevation', 'moonAzimuth', 'moonSize', 'moonGlow', 'moonHorizonBoost']) {
+              if (typeof args[k] === 'number') moonPatch[k] = args[k];
+            }
+            if (Object.keys(moonPatch).length) celestialBodies.setMoon(moonPatch);
+            const planetPatch = {};
+            if (typeof args.planetsVisible === 'boolean') planetPatch.planetsVisible = args.planetsVisible;
+            if (typeof args.planetScale === 'number') planetPatch.planetScale = args.planetScale;
+            if (typeof args.planetGlow === 'number') planetPatch.planetGlow = args.planetGlow;
+            if (Object.keys(planetPatch).length) celestialBodies.setPlanets(planetPatch);
+            const starPatch = {};
+            if (typeof args.starsVisible === 'boolean') starPatch.starsVisible = args.starsVisible;
+            if (typeof args.starOpacity === 'number') starPatch.starOpacity = args.starOpacity;
+            if (typeof args.starSize === 'number') starPatch.starSize = args.starSize;
+            if (Object.keys(starPatch).length) celestialBodies.setStars(starPatch);
+            if (typeof args.milkyWayIntensity === 'number') celestialBodies.setMilkyWay(args.milkyWayIntensity);
+            if (typeof args.meteorsEnabled === 'boolean') celestialBodies.setMeteors(args.meteorsEnabled);
+            if (typeof args.auroraIntensity === 'number') celestialBodies.setAurora(args.auroraIntensity);
+            return mcpResult({ ...celestialBodies.settings });
+          },
+        },
+      ],
+    }),
+
+    // --- Vegetation Entity ---
+    mcp.registerEntity('vegetation', {
+      type: 'vegetation',
+      description: 'First-principles opaque 3D botanical vegetation (arched grass carpets, coastal sea-oats, clustered wildflower drifts, rosette ferns, sculpted shrubs) with traveling wind waves and avatar parting.',
+      getState: () => (vegetation?.getStats ? vegetation.getStats() : null),
+      tools: [
+        {
+          name: 'vegetation_set_state',
+          description: 'Toggle vegetation visibility, adjust instance density scale (0.1..1.0), or scale traveling wind gust sway (0..3.0).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              visible: { type: 'boolean' },
+              densityScale: { type: 'number', minimum: 0.1, maximum: 1.0 },
+              windGustScale: { type: 'number', minimum: 0.0, maximum: 3.0 },
+            },
+          },
+          async execute(args = {}) {
+            if (!vegetation) return mcpResult({ error: 'vegetation unavailable' });
+            if (typeof args.visible === 'boolean') vegetation.setVisible(args.visible);
+            if (typeof args.densityScale === 'number') vegetation.setDensity(args.densityScale);
+            if (typeof args.windGustScale === 'number') vegetation.setWindGust(args.windGustScale);
+            return mcpResult(vegetation.getStats());
           },
         },
       ],

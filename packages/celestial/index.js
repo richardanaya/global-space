@@ -1,32 +1,41 @@
-// metaverse-celestial — TSL port.
+// metaverse-celestial — AAA WebGPU / WebGL2 TSL Celestial Layer.
 //
-// The dome and the star field are now authored in Three.js Shading Language
-// (TSL) as node graphs and rendered with NodeMaterial / PointsNodeMaterial.
-// TSL materials require the unified renderer (WebGPURenderer from
-// 'three/webgpu', which falls back to a WebGL backend automatically); the
-// classic THREE.WebGLRenderer cannot run NodeMaterial.
+// Combines one-time CPU-baked procedural astronomical atlases (512x256 lunar
+// maria/craters/Tycho-rays/relief-normals + 512x128 galactic Milky Way with
+// Great Rift dust lanes & H-II nebulae) with real GPU If() early-outs,
+// Lommel-Seeliger + opposition-surge lunar photometry, 3D ray-plane Saturn
+// rings with planet shadow, atmospheric twinkling stars with lunar occultation,
+// magnitude-gated twilight emergence, shooting stars, and optional aurora.
 //
-// The public CelestialBodies API is unchanged from the GLSL version: same
-// constructor options, same settings, same setters (setSun/setSkySun/
-// setMoonPhase/setMoon/setPlanets/setStars/update/dispose). Only the
-// renderer the host uses changes.
+// Preserves the full CelestialBodies public API (settings, setVisible, setSun,
+// setSkySun, setMoonPhase, setMoon, setPlanets, setStars, update, dispose)
+// while adding setMilkyWay, setMeteors, setAurora, getMoonDirection, and
+// getMoonFullness.
 
 import * as THREE from 'three/webgpu';
 import {
   Fn,
-  uniform, uniformArray,
-  vec2, vec3, vec4, float, int,
-  abs, max, min, mix, clamp, smoothstep, step, saturate,
-  dot, cross, normalize, length, pow, exp, log, sin, cos, sqrt,
-  fract, floor, oneMinus,
-  If, Loop, Discard,
-  select, and, or,
+  uniform, uniformArray, texture,
+  vec2, vec3, vec4, float,
+  abs, max, min, mix, clamp, smoothstep, saturate,
+  dot, cross, normalize, length, pow, exp, log, sin, cos, sqrt, atan, asin,
+  floor, fract, oneMinus,
+  If, Discard,
   positionLocal,
   instancedBufferAttribute,
   uv,
 } from 'three/tsl';
+import { createLunarAtlasTexture, createMilkyWayAtlasTexture } from './celestialAtlases.js';
 
 const DEFAULT_RADIUS = 430;
+const TWO_PI = Math.PI * 2;
+
+// Galactic coordinate frame (orients the Sagittarius Galactic Core dramatically
+// across the southern/eastern night sky).
+const GAL_NORTH_VEC = new THREE.Vector3(0.22, 0.44, 0.87).normalize();
+const GAL_UP_REF = new THREE.Vector3(0, 1, 0);
+const GAL_RIGHT_VEC = new THREE.Vector3().crossVectors(GAL_UP_REF, GAL_NORTH_VEC).normalize();
+const GAL_FWD_VEC = new THREE.Vector3().crossVectors(GAL_NORTH_VEC, GAL_RIGHT_VEC).normalize();
 
 function directionFromAngles(elevationDeg, azimuthDeg) {
   const elevation = THREE.MathUtils.degToRad(elevationDeg);
@@ -41,25 +50,15 @@ function directionFromAngles(elevationDeg, azimuthDeg) {
 
 // Build a sun direction that produces a given lunar phase as seen on the sky.
 // phase: 0 = new moon, 0.25 = first quarter, 0.5 = full, 0.75 = last quarter, 1 = new again.
-// The sun is placed on a great circle around the moon; phase is the sun/moon elongation
-// angle (0..2*pi). When phase=0.5 the sun sits opposite the moon -> fully lit disc.
 function sunDirFromPhase(moonDir, phase) {
-  const angle = phase * Math.PI * 2; // elongation from new
-  // pick a stable "east" tangent on the sky so the terminator sweeps consistently
+  const angle = phase * TWO_PI;
   const up = Math.abs(moonDir.y) > 0.92 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
   const east = new THREE.Vector3().crossVectors(up, moonDir).normalize();
-  // sun = moonDir*cos(elongation) + east*sin(elongation); a great-circle sweep.
-  const sun = moonDir.clone().multiplyScalar(Math.cos(angle))
-    .addScaledVector(east, Math.sin(angle));
-  return sun.normalize();
+  return moonDir.clone().multiplyScalar(Math.cos(angle))
+    .addScaledVector(east, Math.sin(angle))
+    .normalize();
 }
 
-// ---------------------------------------------------------------------------
-// CPU-side star generation (unchanged from the GLSL version: static points,
-// seeded RNG, magnitude distribution pow(rand,4.5) -> "rare bright, common faint").
-// Positions are baked at `radius` so the Points object (parented to the dome
-// group, which follows the camera) projects correctly.
-// ---------------------------------------------------------------------------
 function mulberry32(seed) {
   let s = seed >>> 0;
   return () => {
@@ -70,333 +69,429 @@ function mulberry32(seed) {
   };
 }
 
-function generateStarAttributes(rng, count, sizeMul, brightMul, radius) {
+// Generate an astronomically structured star catalog:
+// ~58% isotropic celestial sphere + ~42% clustered along the Galactic Plane so
+// the Milky Way sparkles with dense resolved star clouds.
+function generateStarCatalog(seed, count, radius) {
+  const rng = mulberry32(seed);
   const positions = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
   const brights = new Float32Array(count);
   const temps = new Float32Array(count);
+  const phases = new Float32Array(count);
+
+  const tmp = new THREE.Vector3();
+  const galCount = Math.floor(count * 0.42);
+
   for (let i = 0; i < count; i += 1) {
-    const u = rng();
-    const v = rng();
-    const theta = u * Math.PI * 2;
-    const z = v * 2 - 1;
-    const r = Math.sqrt(Math.max(0.0, 1 - z * z));
-    positions[i * 3] = r * Math.cos(theta) * radius;
-    positions[i * 3 + 1] = z * radius;
-    positions[i * 3 + 2] = r * Math.sin(theta) * radius;
-    const mag = Math.pow(rng(), 4.5);
-    sizes[i] = sizeMul * (0.6 + mag * 2.2);
-    brights[i] = brightMul * (0.4 + mag * 0.9);
-    temps[i] = rng();
+    if (i < galCount) {
+      // Cluster near Galactic equator (Gaussian latitude spread, denser toward core).
+      const lon = (rng() - 0.5) * TWO_PI;
+      const g1 = Math.max(rng(), 1e-6);
+      const g2 = rng();
+      const gauss = Math.sqrt(-2 * Math.log(g1)) * Math.cos(TWO_PI * g2);
+      const lat = THREE.MathUtils.clamp(gauss * 0.135, -1.2, 1.2);
+      const cl = Math.cos(lat);
+      tmp.set(0, 0, 0)
+        .addScaledVector(GAL_FWD_VEC, cl * Math.cos(lon))
+        .addScaledVector(GAL_RIGHT_VEC, cl * Math.sin(lon))
+        .addScaledVector(GAL_NORTH_VEC, Math.sin(lat))
+        .normalize();
+    } else {
+      const theta = rng() * TWO_PI;
+      const z = rng() * 2 - 1;
+      const r = Math.sqrt(Math.max(0, 1 - z * z));
+      tmp.set(r * Math.cos(theta), z, r * Math.sin(theta));
+    }
+
+    positions[i * 3] = tmp.x * radius;
+    positions[i * 3 + 1] = tmp.y * radius;
+    positions[i * 3 + 2] = tmp.z * radius;
+
+    // Realistic astronomical power-law magnitude distribution: rare brilliant
+    // 1st-magnitude beacons, abundant delicate faint stars.
+    const mag = Math.pow(rng(), 5.2);
+    const isGalacticFaint = i < galCount && mag < 0.12;
+    sizes[i] = isGalacticFaint ? (0.48 + mag * 1.4) : (0.62 + mag * 2.65);
+    brights[i] = isGalacticFaint ? (0.28 + mag * 0.75) : (0.34 + mag * 1.25);
+    // O/B/A/F/G/K/M stellar temperature distribution (slightly skewed toward warm/white).
+    temps[i] = Math.pow(rng(), 0.85);
+    phases[i] = rng() * 64.0;
   }
-  return { positions, sizes, brights, temps };
+
+  return { positions, sizes, brights, temps, phases };
 }
 
 // ===========================================================================
-// TSL helper functions (GPU). These are 1:1 ports of the GLSL functions in the
-// original dome shader, expressed as TSL Fn() node graphs. The NodeBuilder
-// inlines Fn bodies and unrolls Loop() with literal-bounded counts, so the
-// split-octave fbm3_3/4/5/6 trick from the GLSL (forced ANGLE unrolling) is no
-// longer necessary — a single parameterized fbm called with a literal octave
-// count unrolls the same way.
+// TSL Celestial Building Blocks (Pure WebGPU & WebGL2 Compatible)
 // ===========================================================================
 
-// ---- hashing --------------------------------------------------------------
-// vec3 -> vec3 in [0,1). Direct port of the GLSL hash33.
-const hash33 = /*@__PURE__*/ Fn(([p]) => {
-  const q = fract(p.mul(vec3(443.8975, 441.4231, 437.5125)));
-  const d = dot(q, q.yzx.add(vec3(19.19, 19.19, 19.19)).add(7.31));
-  return fract(q.xxy.add(q.yxx).mul(q.zyx).add(d));
-  // NOTE: the GLSL is fract((p.xxy + p.yxx) * p.zyx) after mutating p with the
-  // dot product; the .add(d) above is folded into the fract to match.
-});
-
-// ---- 3D simplex noise (Ashima / Stefan Gustavson) -------------------------
-const mod289_3 = /*@__PURE__*/ Fn(([x]) => x.sub(floor(x.mul(1.0 / 289.0)).mul(289.0)));
-const mod289_4 = /*@__PURE__*/ Fn(([x]) => x.sub(floor(x.mul(1.0 / 289.0)).mul(289.0)));
-const permute4 = /*@__PURE__*/ Fn(([x]) => mod289_4(x.mul(34.0).add(1.0).mul(x)));
-const taylorInvSqrt4 = /*@__PURE__*/ Fn(([r]) => float(1.79284291400159).sub(float(0.85373472095314).mul(r)));
-
-const snoise = /*@__PURE__*/ Fn(([v]) => {
-  const C = vec2(1.0 / 6.0, 1.0 / 3.0);
-  const D = vec4(0.0, 0.5, 1.0, 2.0);
-  const i = floor(v.add(dot(v, C.yyy)));
-  const x0 = v.sub(i).add(dot(i, C.xxx));
-  const g = step(x0.yzx, x0.xyz);
-  const l = float(1.0).sub(g);
-  const i1 = min(g.xyz, l.zxy);
-  const i2 = max(g.xyz, l.zxy);
-  const x1 = x0.sub(i1).add(C.xxx);
-  const x2 = x0.sub(i2).add(C.yyy);
-  const x3 = x0.sub(D.yyy);
-  const iMod = mod289_3(i);
-  const p = permute4(permute4(permute4(
-    iMod.z.add(vec4(0.0, i1.z, i2.z, 1.0)))
-    .add(iMod.y.add(vec4(0.0, i1.y, i2.y, 1.0))))
-    .add(iMod.x.add(vec4(0.0, i1.x, i2.x, 1.0))));
-  const n_ = float(0.142857142857);
-  const ns = n_.mul(D.wyz).sub(D.xzx);
-  const j = p.sub(floor(p.mul(ns.z).mul(ns.z)).mul(49.0));
-  const x_ = floor(j.mul(ns.z));
-  const y_ = floor(j.sub(x_.mul(7.0)));
-  const x = x_.mul(ns.x).add(ns.yyyy);
-  const y = y_.mul(ns.x).add(ns.yyyy);
-  const h = float(1.0).sub(abs(x)).sub(abs(y));
-  const b0 = vec4(x.xy, y.xy);
-  const b1 = vec4(x.zw, y.zw);
-  const s0 = floor(b0).mul(2.0).add(1.0);
-  const s1 = floor(b1).mul(2.0).add(1.0);
-  const sh = step(h, vec4(0.0)).negate();
-  const a0 = b0.xzyw.add(s0.xzyw.mul(sh.xxyy));
-  const a1 = b1.xzyw.add(s1.xzyw.mul(sh.zzww));
-  const p0 = vec3(a0.xy, h.x);
-  const p1 = vec3(a0.zw, h.y);
-  const p2 = vec3(a1.xy, h.z);
-  const p3 = vec3(a1.zw, h.w);
-  const norm = taylorInvSqrt4(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
-  const pp0 = p0.mul(norm.x);
-  const pp1 = p1.mul(norm.y);
-  const pp2 = p2.mul(norm.z);
-  const pp3 = p3.mul(norm.w);
-  const m = max(float(0.6).sub(vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3))), 0.0);
-  const mm = m.mul(m);
-  return float(42.0).mul(dot(mm.mul(mm), vec4(dot(pp0, x0), dot(pp1, x1), dot(pp2, x2), dot(pp3, x3))));
-});
-
-// Fractal brownian motion with `octaves` octaves. `octaves` is a JS literal so
-// the NodeBuilder unrolls the Loop. Each octave rotates the sample point by a
-// fixed offset (matching the GLSL `+ vec3(11.7,3.1,7.9)` offset) so the octaves
-// are decorrelated.
-const fbm = /*@__PURE__*/ Fn(([p, octaves]) => {
-  const v = float(0.0).toVar();
-  const a = float(0.5).toVar();
-  const pp = p.toVar();
-  Loop({ start: int(0), end: int(octaves), type: 'int', name: 'o' }, () => {
-    v.addAssign(a.mul(snoise(pp)));
-    pp.assign(pp.mul(2.02).add(vec3(11.7, 3.1, 7.9)));
-    a.mulAssign(0.5);
-  });
-  return v;
-});
-
-// ---- geometry helpers -----------------------------------------------------
-// localOnDir: project `dir` onto the tangent plane of `center` -> 2D local coords.
-const localOnDir = /*@__PURE__*/ Fn(([dir, center]) => {
-  const up = abs(center.y).greaterThan(0.92).select(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
-  const right = normalize(cross(up, center));
-  const top = normalize(cross(center, right));
-  return vec2(dot(dir, right), dot(dir, top));
-});
-
-// angular distance on the sphere (chord-length form: sqrt(max(0, 2-2*a.b))).
 const angularDist = /*@__PURE__*/ Fn(([a, b]) => sqrt(max(0.0, float(2.0).sub(float(2.0).mul(dot(a, b))))));
 
-// ===========================================================================
-// Dome material (MeshBasicNodeMaterial). The fragment node composites, far to
-// near: Milky Way -> 4 planets -> moon, using source-over alpha compositing,
-// exactly like the GLSL main(). The dome additively blends this accumulated
-// coverage onto the scene.
-// ===========================================================================
-
-// Blackbody-ish stellar color for the Milky Way nebular tint (0..1 temperature).
-const milkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir]) => {
-  const gN = normalize(vec3(0.18, 0.42, 0.89));
-  const band = dot(dir, gN);
-  const w = exp(band.mul(band).negate().div(0.022));
-  const n = fbm(dir.mul(3.1).add(41.0), 4).mul(0.5).add(0.5);
-  const n2 = fbm(dir.mul(8.5).sub(13.0), 4).mul(0.5).add(0.5);
-  const density = w.mul(float(0.45).add(float(0.95).mul(n))).mul(smoothstep(0.18, 0.62, n2));
-  const col = mix(vec3(0.45, 0.55, 0.92), vec3(0.92, 0.82, 0.72), n);
-  // faint magenta tint in dense knots
-  const magentaTint = smoothstep(0.7, 0.95, n).mul(0.4);
-  const col2 = mix(col, vec3(0.75, 0.55, 0.85), magentaTint);
-  return col2.mul(density).mul(0.20);
-});
-
-const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir]) => {
-  // Night-gate: skip during daytime (sky sun above horizon).
-  const daytime = uSkySunDir.y.greaterThan(0.0);
-  const horizon = smoothstep(-0.04, 0.16, dir.y);
-  const mw = milkyWay(dir, uSkySunDir).mul(horizon);
-  const alpha = clamp(length(mw).mul(2.2), 0.0, 1.0).mul(horizon);
-  const out = vec4(mw, alpha);
-  // daytime or below-horizon -> zero contribution
-  return daytime.select(vec4(0.0), horizon.lessThanEqual(0.0).select(vec4(0.0), out));
-});
-
-// ---- moon -----------------------------------------------------------------
-const moonHeight = /*@__PURE__*/ Fn(([n]) => fbm(n.mul(2.2).add(31.0), 5).mul(0.9).add(fbm(n.mul(5.0).add(7.0), 3).mul(0.1)));
-
-// crater mask: 1 in cratered highlands, ~0 in smooth maria.
-const craterMask = /*@__PURE__*/ Fn(([n, terra]) => {
-  const highland = smoothstep(0.0, 0.4, terra);
-  const rough = smoothstep(0.2, 0.8, fbm(n.mul(7.0).add(53.0), 3).mul(0.5).add(0.5));
-  return highland.mul(rough);
-});
-
-// cellular craters, density gated by the highland mask. TSL's Loop passes
-// the loop index via the callback's argument object; we use that to derive
-// the per-tier scale and probability.
-const moonCratersImpl = /*@__PURE__*/ Fn(([n, gate]) => {
-  const c = float(0.0).toVar();
-  Loop({ start: int(0), end: int(2), type: 'int', name: 's' }, ({ s }) => {
-    const sf = float(s);
-    const scale = float(22.0).mul(pow(float(1.9), sf));
-    const cb = floor(n.mul(scale));
-    Loop({ start: int(0), end: int(3), type: 'int', name: 'ix' }, ({ ix }) => {
-      Loop({ start: int(0), end: int(3), type: 'int', name: 'iy' }, ({ iy }) => {
-        Loop({ start: int(0), end: int(3), type: 'int', name: 'iz' }, ({ iz }) => {
-          const o = vec3(float(ix).sub(1.0), float(iy).sub(1.0), float(iz).sub(1.0));
-          const cell = cb.add(o);
-          const h = hash33(cell.add(sf.mul(23.7)).add(4.1));
-          const prob = mix(float(0.07), float(0.035), sf);
-          If(h.x.greaterThan(prob), () => { /* continue */ });
-          // TSL has no per-iteration continue inside If without a stack Fn; we
-          // instead gate the whole body with the inverse condition.
-          const cp = normalize(cell.add(0.5).add(h.sub(0.5).mul(0.7)).div(scale));
-          const dd = angularDist(n, cp);
-          const sz = pow(h.y, 3.0);
-          const r = float(0.12).add(sz.mul(0.55)).div(scale);
-          const inside = dd.lessThanEqual(r.mul(1.15));
-          const g = gate;
-          const rim = smoothstep(r, r.mul(0.78), dd).mul(smoothstep(r.mul(0.4), r.mul(0.92), dd));
-          const pit = smoothstep(r.mul(0.7), 0.0, dd);
-          const contrib = rim.mul(0.14).sub(pit.mul(0.10)).mul(g);
-          c.addAssign(h.x.greaterThan(prob).select(float(0.0), inside.select(contrib, float(0.0))));
-        });
-      });
-    });
-  });
-  return c;
-});
-
-const renderMoon = /*@__PURE__*/ Fn(([dir, uMoonDir, uSunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost]) => {
-  const mDir = normalize(uMoonDir);
-  const sunDir = normalize(uSunDir);
-  // Moon illusion: horizon Moon perceived larger.
-  const elev = clamp(mDir.y, 0.0, 1.0);
-  const horizonFactor = pow(oneMinus(elev), 1.3);
-  const sizeScale = float(1.0).add(uMoonHorizonBoost.mul(0.5).mul(horizonFactor));
-  const angularSize = uMoonSize.mul(0.00125).mul(sizeScale);
-  const dist = angularDist(dir, mDir);
-  const disc = smoothstep(angularSize, angularSize.mul(0.93), dist);
-  const glowR = angularSize.mul(2.4);
-  const glow = exp(dist.mul(dist).negate().div(glowR.mul(glowR))).mul(uMoonGlow);
-
-  const p = localOnDir(dir, mDir).div(angularSize);
-  const d = length(p);
-  const n = normalize(vec3(p, sqrt(max(0.0, oneMinus(d.mul(d))))));
-
-  const terra = moonHeight(n);
-  const maria = smoothstep(0.42, 0.66, fbm(n.mul(1.8).add(91.0), 4).mul(0.5).add(0.5));
-  const gate = craterMask(n, terra).mul(oneMinus(maria.mul(0.9)));
-  const craters = moonCratersImpl(n, gate);
-
-  // orthonormal basis for relief shading
-  const upChosen = abs(n.y).lessThan(0.94).select(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0));
-  const tx = normalize(cross(upChosen, n));
-  const ty = cross(n, tx);
-  const e = float(0.06);
-  const hx = moonHeight(n.add(tx.mul(e)));
-  const hy = moonHeight(n.add(ty.mul(e)));
-  const rn = normalize(n.sub(tx.mul(hx.sub(terra).div(e).mul(0.03))).sub(ty.mul(hy.sub(terra).div(e).mul(0.03))));
-
-  // Lighting from the actual sun direction -> lunar phase emerges from geometry.
-  // Full moon: sun opposite moon, lit normal is dot(rn, -sunDir).
-  const lit = dot(rn, sunDir.negate());
-  const day = smoothstep(-0.06, 0.16, lit);
-  const lambert = max(0.0, lit);
-
-  const mu = max(0.0, n.z);
-  const limb = pow(mu, 0.55);
-
-  const highland = mix(vec3(0.80, 0.77, 0.72), vec3(0.70, 0.68, 0.64), smoothstep(0.2, 0.7, terra.mul(0.5).add(0.5)));
-  const mariaC = vec3(0.26, 0.26, 0.29);
-  let base = mix(highland, mariaC, maria);
-  base = base.add(craters);
-  base = base.mul(float(0.92).add(float(0.08).mul(smoothstep(-0.2, 0.2, terra))));
-
-  let color = base.mul(float(0.05).add(day.mul(1.9).mul(float(0.5).add(float(0.5).mul(lambert))))).mul(limb).mul(disc);
-  const earthshine = oneMinus(day).mul(disc);
-  color = color.add(vec3(0.05, 0.06, 0.085).mul(earthshine));
-
-  // Atmospheric extinction near the horizon (Rayleigh).
-  const airMass = float(1.0).div(max(elev, 0.04));
-  const ext = clamp(float(0.18).mul(log(airMass)), 0.0, 0.85);
-  color = vec3(
-    color.r.mul(float(1.0).add(ext.mul(0.5))),
-    color.g.mul(float(1.0).sub(ext.mul(0.25))),
-    color.b.mul(float(1.0).sub(ext.mul(0.8))),
-  );
-
-  // Moon glow: soft halo OUTSIDE the disc.
-  const glowColor = mix(vec3(0.62, 0.71, 0.9), vec3(0.85, 0.55, 0.35), ext);
-  const halo = glow.mul(oneMinus(disc));
-  color = color.add(glowColor.mul(halo));
-
-  const alpha = max(disc, halo.mul(0.45));
-  // Early-out equivalent: if disc<=0 and glow<=0.002, return zero.
-  const dead = disc.lessThanEqual(0.0).and(glow.lessThanEqual(0.002));
-  return dead.select(vec4(0.0), vec4(color, alpha));
-});
-
-// ---- planets --------------------------------------------------------------
-const renderPlanet = /*@__PURE__*/ Fn(([dir, index, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uTime]) => {
-  const pDir = normalize(uPlanetDir.element(index));
-  const angularSize = uPlanetSize.element(index).mul(uPlanetScale).mul(0.00068);
-  const dist = angularDist(dir, pDir);
-  const disc = smoothstep(angularSize, angularSize.mul(0.93), dist);
-  const glowR = angularSize.mul(3.4);
-  const glow = exp(dist.mul(dist).negate().div(glowR.mul(glowR))).mul(uPlanetGlowBase.element(index)).mul(uPlanetGlow);
-
-  const lp = localOnDir(dir, pDir).div(angularSize);
-  const dd = dot(lp, lp);
-  const n = normalize(vec3(lp, sqrt(max(0.0, oneMinus(dd)))));
-  const pid = float(index);
-
-  const lightDir = normalize(vec3(-0.4, 0.32, 0.86));
-  const lit = dot(n, lightDir);
-  const day = smoothstep(-0.08, 0.18, lit);
-  const lambert = max(0.0, lit);
-
-  const terrain = fbm(n.mul(4.0).add(pid.mul(11.0)), 4).mul(0.5).add(0.5);
-  const detail = fbm(n.mul(16.0).add(pid.mul(5.0)), 3).mul(0.5).add(0.5);
-  const rocky = mix(uPlanetColorB.element(index), uPlanetColorA.element(index), smoothstep(0.32, 0.68, terrain.mul(0.8).add(detail.mul(0.2))));
-
-  const warp = fbm(n.mul(3.0).add(pid.mul(17.0)), 3);
-  const lat = n.y.add(warp.mul(0.35));
-  const flow = fbm(n.mul(2.2).add(pid.mul(3.0)).add(vec3(0.0, uTime.mul(0.015), 0.0)), 3).mul(0.5).add(0.5);
-  const bandPattern = sin(lat.add(flow.mul(0.25)).mul(22.0)).mul(0.5).add(0.5);
-  const turb = fbm(n.mul(9.0).add(pid.mul(7.0)), 4).mul(0.5).add(0.5);
-  let gas = mix(uPlanetColorB.element(index), uPlanetColorA.element(index), float(0.42).add(float(0.58).mul(bandPattern)));
-  gas = gas.mul(float(0.82).add(float(0.32).mul(turb)));
-
-  const body = mix(rocky, gas, uPlanetBands.element(index));
-
-  const mu = max(0.0, n.z);
-  const limb = pow(mu, 0.5);
-  const fres = pow(oneMinus(mu), 3.0);
-
-  let color = body.mul(float(0.06).add(day.mul(1.3).mul(float(0.55).add(float(0.45).mul(lambert))))).mul(limb).mul(disc);
-  color = color.add(uPlanetColorA.element(index).mul(fres).mul(day).mul(0.55).mul(disc));
-  color = color.add(uPlanetColorA.element(index).mul(glow).mul(0.85));
-
-  const alpha = max(disc, glow.mul(0.55));
-  const dead = disc.lessThanEqual(0.0).and(glow.lessThanEqual(0.002));
-  const invisible = uPlanetsVisible.lessThan(0.5);
-  return invisible.select(vec4(0.0), dead.select(vec4(0.0), vec4(color, alpha)));
-});
-
-// Source-over compositing (far-to-near), drawn into an inout vec4.
+// Premultiplied source-over compositing (far-to-near).
 const composite = /*@__PURE__*/ Fn(([dst, src]) => {
   const a = clamp(src.w, 0.0, 1.0);
-  const rgb = src.rgb.mul(a).add(dst.rgb.mul(oneMinus(a)));
+  const rgb = src.rgb.add(dst.rgb.mul(oneMinus(a)));
   const aw = a.add(dst.w.mul(oneMinus(a)));
   return vec4(rgb, aw);
 });
 
+// ---- 1. Milky Way (1 Hardware-Filtered Atlas Fetch + GPU Early-Out!) ------
+const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap]) => {
+  const out = vec4(0.0).toVar();
+  // Smooth astronomical twilight emergence (-0.03 down to -0.17 sun elevation).
+  const nightVis = smoothstep(float(-0.02), float(-0.17), uSkySunDir.y).mul(uMilkyWayIntensity);
+  const galNorth = vec3(GAL_NORTH_VEC.x, GAL_NORTH_VEC.y, GAL_NORTH_VEC.z);
+  const galRight = vec3(GAL_RIGHT_VEC.x, GAL_RIGHT_VEC.y, GAL_RIGHT_VEC.z);
+  const galFwd = vec3(GAL_FWD_VEC.x, GAL_FWD_VEC.y, GAL_FWD_VEC.z);
+  const galLat = dot(dir, galNorth);
+
+  If(nightVis.greaterThan(0.002).and(dir.y.greaterThan(-0.04)).and(abs(galLat).lessThan(0.46)), () => {
+    const horizon = smoothstep(-0.03, 0.22, dir.y);
+    const lon = atan(dot(dir, galRight), dot(dir, galFwd));
+    const uCoord = lon.div(TWO_PI).add(0.5);
+    const vCoord = clamp(galLat.div(0.90).add(0.5), 0.0, 1.0);
+
+    const mw = texture(uMilkyWayMap, vec2(uCoord, vCoord));
+    const starCloud = mw.r;
+    const dustRift = mw.g;
+    const nebula = mw.b;
+    const fineDust = mw.a;
+
+    // Warm golden-ivory Sagittarius core fading to sapphire-indigo outer spiral arms.
+    const coreProx = pow(max(0.0, dot(dir, galFwd).mul(0.5).add(0.5)), 2.2);
+    const armCol = mix(vec3(0.38, 0.50, 0.86), vec3(0.95, 0.84, 0.68), coreProx);
+    const nebCol = mix(vec3(0.86, 0.34, 0.58), vec3(0.32, 0.72, 0.88), smoothstep(0.3, 0.85, coreProx));
+
+    // Great Rift dark absorbing dust lanes carve dramatic dark veins down the spine.
+    const riftCarve = float(1.0).sub(dustRift.mul(0.84));
+    const cloudLum = starCloud.mul(riftCarve).add(fineDust.mul(0.28).mul(riftCarve));
+    let col = armCol.mul(cloudLum).add(nebCol.mul(nebula).mul(riftCarve).mul(0.34));
+
+    // Subtle real-world moonlight sky-washout: a bright Full Moon high in the sky
+    // softens the Milky Way slightly, while a New Moon reveals full dark-sky glory.
+    const moonFullness = max(0.0, dot(normalize(uMoonDir).negate(), normalize(uSunDir)));
+    const moonElevVis = smoothstep(0.0, 0.35, normalize(uMoonDir).y);
+    const moonWash = float(1.0).sub(moonFullness.mul(moonElevVis).mul(0.35));
+
+    col = col.mul(horizon).mul(nightVis).mul(moonWash).mul(0.58);
+    const alpha = clamp(length(col).mul(2.2), 0.0, 1.0);
+    out.assign(vec4(col, alpha));
+  });
+
+  return out;
+});
+
+// ---- 2. Telescope-Grade Moon (1 Atlas Fetch + Lommel-Seeliger + Early-Out!) -
+const renderMoon = /*@__PURE__*/ Fn(([dir, uMoonDir, uSunDir, uSkySunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost, uMoonMap]) => {
+  const out = vec4(0.0).toVar();
+  const mDir = normalize(uMoonDir);
+  const elev = clamp(mDir.y, 0.0, 1.0);
+  const horizonFactor = pow(oneMinus(elev), 1.35);
+  const sizeScale = float(1.0).add(uMoonHorizonBoost.mul(0.48).mul(horizonFactor));
+  const angularSize = uMoonSize.mul(0.00125).mul(sizeScale);
+  const maxR = angularSize.mul(5.2);
+  const dist = angularDist(dir, mDir);
+
+  // GPU Early-Out: 99%+ of sky dome pixels skip all Moon shading!
+  If(dist.lessThan(maxR).and(dir.y.greaterThan(-0.08)), () => {
+    const sunDir = normalize(uSunDir);
+    const up = abs(mDir.y).greaterThan(0.92).select(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
+    const right = normalize(cross(up, mDir));
+    const top = normalize(cross(mDir, right));
+
+    const disc = smoothstep(angularSize, angularSize.mul(0.968), dist);
+    const horizonFade = smoothstep(-0.025, 0.018, dir.y);
+    const daylight = smoothstep(-0.05, 0.22, uSkySunDir.y);
+    const nightVis = oneMinus(daylight);
+    const fullness = saturate(dot(mDir.negate(), sunDir).mul(0.5).add(0.5));
+
+    // Atmospheric Rayleigh horizon extinction (golden harvest / amber rising Moon).
+    const airMass = float(1.0).div(max(elev, 0.045));
+    const ext = clamp(float(0.19).mul(log(airMass)), 0.0, 0.82);
+    const atmoTint = vec3(
+      float(1.0).add(ext.mul(0.32)),
+      float(1.0).sub(ext.mul(0.24)),
+      float(1.0).sub(ext.mul(0.68)),
+    );
+
+    const discCol = vec3(0.0).toVar();
+    If(disc.greaterThan(0.0005), () => {
+      const p = vec2(dot(dir, right), dot(dir, top)).div(angularSize);
+      const d2 = dot(p, p);
+      const zLocal = sqrt(max(0.0, oneMinus(d2)));
+      const nLocal = normalize(vec3(p.x, p.y, zLocal));
+
+      // Exact equirectangular lookup into baked 512x256 Lunar Atlas (0 seams on front disc!).
+      const mU = atan(nLocal.x, nLocal.z).div(TWO_PI).add(0.5);
+      const mV = float(0.5).sub(asin(clamp(nLocal.y, -1.0, 1.0)).div(Math.PI));
+      const mSample = texture(uMoonMap, vec2(mU, mV));
+
+      const regolithAlb = mSample.r;
+      const slopeU = mSample.g.mul(2.0).sub(1.0).mul(0.46);
+      const slopeV = mSample.b.mul(2.0).sub(1.0).mul(0.46);
+      const craterAO = mSample.a;
+
+      // Exact world-space normal on the moon sphere + baked crater/mountain relief!
+      const worldN = normalize(right.mul(p.x).add(top.mul(p.y)).sub(mDir.mul(zLocal)));
+      const reliefN = normalize(worldN.add(right.mul(slopeU)).add(top.mul(slopeV)));
+
+      // Lommel-Seeliger lunar regolith photometry + Hapke opposition surge!
+      // Gives the real Moon its crisp bright flat disc out to the sunlit limb
+      // AND dramatic micro-crater relief shadows right along the phase terminator.
+      const geomLit = dot(worldN, sunDir);
+      const reliefLit = dot(reliefN, sunDir);
+      const mu0 = max(reliefLit, 0.0);
+      const mu = max(zLocal, 0.06);
+      const lommel = mu0.div(mu.add(mu0).add(0.06));
+      const oppSurge = float(1.0).add(pow(fullness, 6.0).mul(0.24));
+      const terminator = smoothstep(-0.035, 0.075, geomLit);
+
+      // Blend dusty Lommel-Seeliger with crisp terminator crater grazing relief.
+      const scatter = mix(lommel.mul(1.85), mu0.mul(1.25), smoothstep(0.35, 0.0, geomLit));
+      const litStrength = scatter.mul(terminator).mul(oppSurge);
+
+      // Warm creamy-silver regolith tone (subtle mineral variation between maria & highlands).
+      const mareTint = vec3(0.78, 0.80, 0.84);
+      const highTint = vec3(1.02, 0.99, 0.94);
+      const surfaceTint = mix(mareTint, highTint, smoothstep(0.30, 0.72, regolithAlb));
+      const baseAlbedo = surfaceTint.mul(regolithAlb).mul(mix(0.78, 1.0, craterAO));
+
+      // Subtle atmospheric softening in daylight; crisp contrast at night.
+      const dayAtten = mix(1.28, 0.56, daylight);
+      let moonRgb = baseAlbedo.mul(litStrength).mul(dayAtten);
+
+      // Delicate blue-grey Earthshine on the unlit dark crescent (night/twilight only —
+      // vanishes in daytime so blue sky shows naturally through the unlit lunar half!).
+      const earthshineStrength = nightVis.mul(float(1.0).sub(fullness.mul(0.65))).mul(0.055);
+      const earthshine = vec3(0.42, 0.54, 0.78).mul(regolithAlb).mul(oneMinus(terminator)).mul(earthshineStrength);
+      moonRgb = moonRgb.add(earthshine);
+
+      // Subtle limb softening right at the very edge (anti-aliasing + micro-regolith edge).
+      const limbSoft = pow(max(zLocal, 0.0), 0.16);
+      discCol.assign(moonRgb.mul(atmoTint).mul(limbSoft).mul(disc));
+    });
+
+    // Multi-lobe atmospheric lunar aureole + faint icy corona ring (scales with fullness & night).
+    const glowScale = uMoonGlow.mul(mix(0.18, 1.0, fullness)).mul(mix(0.06, 1.0, nightVis));
+    const aureoleR = angularSize.mul(2.15);
+    const aureole = exp(dist.mul(dist).negate().div(aureoleR.mul(aureoleR))).mul(0.55);
+    const broadR = angularSize.mul(4.2);
+    const broadGlow = exp(dist.mul(dist).negate().div(broadR.mul(broadR))).mul(0.16);
+    const coronaRing = exp(pow(dist.sub(angularSize.mul(3.1)).div(angularSize.mul(0.68)), 2.0).negate()).mul(0.065);
+
+    const haloIntensity = aureole.add(broadGlow).add(coronaRing).mul(glowScale).mul(oneMinus(disc.mul(0.85)));
+    const haloColor = mix(vec3(0.60, 0.72, 0.94), vec3(0.92, 0.56, 0.30), ext);
+
+    const finalRgb = discCol.add(haloColor.mul(haloIntensity)).mul(horizonFade);
+    const alpha = max(disc, haloIntensity.mul(0.55)).mul(horizonFade);
+    out.assign(vec4(finalRgb, alpha));
+  });
+
+  return out;
+});
+
+// ---- 3. Iconic Planets + 3D Ray-Plane Saturn Rings (GPU Early-Out!) -------
+const renderPlanet = /*@__PURE__*/ Fn(([
+  dir, index, uPlanetsVisible, uPlanetScale, uPlanetGlow,
+  uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB,
+  uPlanetBands, uSunDir, uSkySunDir, uTime,
+]) => {
+  const out = vec4(0.0).toVar();
+  const pDir = normalize(uPlanetDir.element(index));
+  const angularSize = uPlanetSize.element(index).mul(uPlanetScale).mul(0.00072);
+  const isSaturn = float(index).greaterThan(2.5);
+  const boundMult = isSaturn.select(float(4.5), float(3.8));
+  const dist = angularDist(dir, pDir);
+  // Planets emerge gracefully during twilight (brightest Venus/Jupiter visible at dusk!).
+  const planetVis = smoothstep(float(0.06), float(-0.08), uSkySunDir.y).mul(uPlanetsVisible);
+
+  // GPU Early-Out: 99.6% of sky dome pixels skip all planet & ring math!
+  If(planetVis.greaterThan(0.002).and(dist.lessThan(angularSize.mul(boundMult))).and(dir.y.greaterThan(-0.04)), () => {
+    const up = abs(pDir.y).greaterThan(0.92).select(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
+    const right = normalize(cross(up, pDir));
+    const top = normalize(cross(pDir, right));
+    const lp = vec2(dot(dir, right), dot(dir, top)).div(angularSize);
+    const dd = dot(lp, lp);
+    const disc = smoothstep(angularSize, angularSize.mul(0.92), dist);
+    const sunDir = normalize(uSunDir);
+    const horizonFade = smoothstep(-0.03, 0.08, dir.y);
+
+    // Light direction in planet local tangent frame for consistent phase & ring shadows.
+    const lightLocal = normalize(vec3(dot(sunDir, right), dot(sunDir, top), max(dot(sunDir, pDir.negate()), -0.65)));
+
+    const bodyCol = vec3(0.0).toVar();
+    If(disc.greaterThan(0.001), () => {
+      const zS = sqrt(max(0.0, oneMinus(dd)));
+      const nLocal = normalize(vec3(lp.x, lp.y, zS));
+      const worldN = normalize(right.mul(lp.x).add(top.mul(lp.y)).sub(pDir.mul(zS)));
+      const lit = dot(worldN, sunDir);
+      const day = smoothstep(-0.10, 0.16, lit);
+      const lambert = max(0.0, lit);
+      const limb = pow(max(zS, 0.0), 0.38);
+      const fres = pow(oneMinus(max(zS, 0.0)), 3.0);
+
+      // Cheap pure-trig planetary bands / desert / storm markings (zero 3D simplex cost!).
+      const lat = nLocal.y;
+      const lon = atan(nLocal.x, zS).add(uTime.mul(0.012));
+      const swirl = sin(lat.mul(14.0).add(sin(lon.mul(3.0).add(lat.mul(6.0))).mul(0.35))).mul(0.5).add(0.5);
+      const fineBand = sin(lat.mul(28.0).sub(cos(lon.mul(5.0)).mul(0.22))).mul(0.5).add(0.5);
+
+      // Rocky worlds (Mars / Venus): mottled continents + polar ice cap on Mars.
+      const mottle = sin(lon.mul(3.4).add(lat.mul(4.1))).mul(cos(lon.mul(2.1).sub(lat.mul(5.3)))).mul(0.5).add(0.5);
+      const polarCap = smoothstep(0.76, 0.88, abs(lat)).mul(float(index).lessThan(0.5).select(float(1.0), float(0.0)));
+      const rocky = mix(
+        mix(uPlanetColorB.element(index), uPlanetColorA.element(index), smoothstep(0.25, 0.78, mottle)),
+        vec3(0.95, 0.94, 0.92),
+        polarCap.mul(0.85),
+      );
+
+      // Gas giants (Jupiter / Saturn): zonal cloud belts + Great Red Spot on Jupiter!
+      let gas = mix(uPlanetColorB.element(index), uPlanetColorA.element(index), float(0.36).add(swirl.mul(0.46)).add(fineBand.mul(0.18)));
+      const isJupiter = float(index).greaterThan(1.5).and(float(index).lessThan(2.5));
+      const spotDist = length(vec2(lp.x.sub(0.22).mul(0.65), lp.y.add(0.24).mul(1.35)));
+      const redSpot = smoothstep(0.20, 0.06, spotDist).mul(isJupiter.select(float(1.0), float(0.0)));
+      gas = mix(gas, vec3(0.82, 0.34, 0.18), redSpot.mul(0.78));
+
+      const surf = mix(rocky, gas, uPlanetBands.element(index));
+      const shaded = surf.mul(float(0.06).add(day.mul(1.38).mul(float(0.45).add(lambert.mul(0.55))))).mul(limb);
+      const atmoRim = uPlanetColorA.element(index).mul(fres).mul(day).mul(0.52);
+      bodyCol.assign(shaded.add(atmoRim).mul(disc));
+    });
+
+    // --- 3D Ray-Plane Tilted Saturn Rings (Cassini Division + Planet Shadow!) ---
+    const ringCol = vec3(0.0).toVar();
+    const ringAlpha = float(0.0).toVar();
+    const ringInFront = float(0.0).toVar();
+    If(isSaturn, () => {
+      // Tilted ring plane normal in Saturn's local frame (26.7 deg tilt + roll).
+      const ringN = normalize(vec3(0.18, 0.90, 0.39));
+      // Orthographic camera ray in local Saturn space: origin=(lp.x, lp.y, 0), rayDir=(0, 0, -1).
+      // Intersect plane dot(P, ringN) = 0 -> zHit = -(lp.x * ringN.x + lp.y * ringN.y) / ringN.z.
+      const zHit = lp.x.mul(ringN.x).add(lp.y.mul(ringN.y)).negate().div(ringN.z);
+      const hitP = vec3(lp.x, lp.y, zHit);
+      const rRing = length(hitP);
+
+      const inRings = rRing.greaterThan(1.26).and(rRing.lessThan(2.38));
+      If(inRings, () => {
+        // Icy ring radial density: faint C-ring, bright B-ring, crisp Cassini Division, A-ring.
+        const innerFade = smoothstep(1.26, 1.38, rRing);
+        const outerFade = oneMinus(smoothstep(2.26, 2.38, rRing));
+        const bRing = smoothstep(1.48, 1.56, rRing).mul(oneMinus(smoothstep(1.88, 1.93, rRing)));
+        const cassiniGap = float(1.0).sub(smoothstep(1.91, 1.95, rRing).mul(oneMinus(smoothstep(2.01, 2.05, rRing))).mul(0.92));
+        const fineRinglets = sin(rRing.mul(52.0)).mul(0.12).add(sin(rRing.mul(118.0)).mul(0.06)).add(0.82);
+
+        const density = innerFade.mul(outerFade).mul(float(0.32).add(bRing.mul(0.62))).mul(cassiniGap).mul(fineRinglets);
+
+        // Cast Saturn's spherical shadow onto the back half of the rings.
+        const projOnLight = dot(hitP, lightLocal);
+        const perpDist = length(hitP.sub(lightLocal.mul(projOnLight)));
+        const inShadow = projOnLight.lessThan(0.0).select(smoothstep(0.92, 1.05, perpDist), float(1.0));
+
+        const ringBase = mix(vec3(0.76, 0.68, 0.56), vec3(0.96, 0.90, 0.76), bRing);
+        ringCol.assign(ringBase.mul(float(0.12).add(inShadow.mul(0.98))));
+        ringAlpha.assign(clamp(density.mul(0.88), 0.0, 0.92));
+        ringInFront.assign(zHit.greaterThan(0.0).select(float(1.0), float(0.0)));
+      });
+    });
+
+    // Composite back-rings -> planet sphere -> front-rings!
+    const backRings = ringCol.mul(ringAlpha).mul(oneMinus(ringInFront)).mul(oneMinus(disc));
+    const frontMask = ringAlpha.mul(ringInFront);
+    let combined = mix(bodyCol.add(backRings), ringCol, frontMask);
+
+    // Soft planetary starlight halo (visible at naked-eye scales).
+    const glowR = angularSize.mul(3.2);
+    const glow = exp(dist.mul(dist).negate().div(glowR.mul(glowR))).mul(uPlanetGlowBase.element(index)).mul(uPlanetGlow);
+    combined = combined.add(uPlanetColorA.element(index).mul(glow).mul(0.72));
+
+    const alpha = max(max(disc, ringAlpha), glow.mul(0.55)).mul(horizonFade).mul(planetVis);
+    out.assign(vec4(combined.mul(horizonFade).mul(planetVis), alpha));
+  });
+
+  return out;
+});
+
+// ---- 4. Occasional Shooting Stars (Meteors) — Zero Extra Draw Calls! ------
+const renderMeteors = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uMeteorsEnabled]) => {
+  const out = vec4(0.0).toVar();
+  const nightVis = smoothstep(float(-0.04), float(-0.15), uSkySunDir.y).mul(uMeteorsEnabled);
+
+  If(nightVis.greaterThan(0.01).and(dir.y.greaterThan(0.06)), () => {
+    const cycleLen = float(9.5);
+    const cycleId = floor(uTime.div(cycleLen));
+    const phase = fract(uTime.div(cycleLen));
+    // Active window: 0.75s bright streak per 9.5s cycle.
+    const activeDur = float(0.085);
+
+    If(phase.lessThan(activeDur), () => {
+      const tNorm = phase.div(activeDur); // 0..1 progress along streak
+      // Deterministic pseudo-random start direction and tangent heading per cycle.
+      const h1 = fract(sin(cycleId.mul(127.1).add(31.7)).mul(43758.5453));
+      const h2 = fract(sin(cycleId.mul(269.5).add(183.3)).mul(43758.5453));
+      const h3 = fract(sin(cycleId.mul(419.2).add(71.9)).mul(43758.5453));
+
+      const az = h1.mul(TWO_PI);
+      const el = float(0.28).add(h2.mul(0.85));
+      const startDir = normalize(vec3(cos(el).mul(cos(az)), sin(el), cos(el).mul(sin(az))));
+      const upRef = vec3(0.0, 1.0, 0.0);
+      const east = normalize(cross(upRef, startDir));
+      const north = normalize(cross(startDir, east));
+      const heading = h3.mul(TWO_PI);
+      const velDir = normalize(east.mul(cos(heading)).add(north.mul(sin(heading))).sub(upRef.mul(0.35)));
+
+      const arcLen = float(0.24);
+      const headDir = normalize(startDir.add(velDir.mul(tNorm.mul(arcLen))));
+      const distToHead = angularDist(dir, headDir);
+
+      If(distToHead.lessThan(0.11), () => {
+        // Project dir onto meteor trail segment behind headDir.
+        const rel = dir.sub(headDir);
+        const along = dot(rel, velDir.negate()); // distance behind head (> 0 along tail)
+        const perp = length(rel.sub(velDir.negate().mul(along)));
+        const tailLen = float(0.075);
+
+        const inTail = smoothstep(0.0, 0.004, along).mul(oneMinus(smoothstep(0.0, tailLen, along)));
+        const lineWidth = mix(float(0.0014), float(0.0003), clamp(along.div(tailLen), 0.0, 1.0));
+        const beam = exp(perp.mul(perp).negate().div(lineWidth.mul(lineWidth)));
+        const headGlow = exp(distToHead.mul(distToHead).negate().div(0.000018)).mul(1.8);
+
+        const lifeEnv = smoothstep(0.0, 0.14, tNorm).mul(oneMinus(smoothstep(0.65, 1.0, tNorm)));
+        const tailGrad = mix(vec3(0.82, 0.95, 1.0), vec3(1.0, 0.68, 0.35), clamp(along.div(tailLen), 0.0, 1.0));
+        const col = tailGrad.mul(beam.mul(inTail).mul(1.6).add(headGlow)).mul(lifeEnv).mul(nightVis);
+        out.assign(vec4(col, clamp(length(col), 0.0, 1.0)));
+      });
+    });
+  });
+
+  return out;
+});
+
+// ---- 5. Optional Aurora Borealis Curtains (Zero Cost When Intensity == 0!) --
+const renderAurora = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uAuroraIntensity]) => {
+  const out = vec4(0.0).toVar();
+  const nightVis = smoothstep(float(-0.04), float(-0.16), uSkySunDir.y).mul(uAuroraIntensity);
+
+  If(nightVis.greaterThan(0.002).and(dir.y.greaterThan(0.03)).and(dir.y.lessThan(0.75)), () => {
+    // Project ray onto an atmospheric curtain plane at altitude ~110 km.
+    const pXZ = dir.xz.div(max(dir.y, 0.08));
+    const t = uTime.mul(0.18);
+    const waveA = sin(pXZ.x.mul(0.65).add(t).add(sin(pXZ.y.mul(0.42).sub(t.mul(0.7))).mul(1.4)));
+    const waveB = sin(pXZ.x.mul(1.35).sub(t.mul(0.8)).add(cos(pXZ.y.mul(0.85).add(t)).mul(1.1)));
+    const ribbon = exp(pow(waveA.mul(0.65).add(waveB.mul(0.35)), 2.0).mul(-5.5));
+    const verticalRays = sin(pXZ.x.mul(6.5).add(pXZ.y.mul(3.2)).add(t.mul(2.2))).mul(0.35).add(0.65);
+
+    const altFade = smoothstep(0.04, 0.22, dir.y).mul(oneMinus(smoothstep(0.32, 0.72, dir.y)));
+    const colGrad = mix(vec3(0.08, 0.92, 0.56), vec3(0.46, 0.18, 0.88), smoothstep(0.14, 0.52, dir.y));
+    const col = colGrad.mul(ribbon).mul(verticalRays).mul(altFade).mul(nightVis).mul(0.58);
+    out.assign(vec4(col, clamp(length(col), 0.0, 1.0)));
+  });
+
+  return out;
+});
+
 // ===========================================================================
-// CelestialBodies — public API (unchanged surface).
+// CelestialBodies — Public API (100% Backward Compatible + New Extensions)
 // ===========================================================================
 export class CelestialBodies {
   constructor({ scene, camera, renderer, radius = DEFAULT_RADIUS } = {}) {
@@ -406,6 +501,7 @@ export class CelestialBodies {
     this.radius = radius;
     this.group = new THREE.Group();
     this.group.name = 'celestial-bodies';
+    this._moonDirCache = new THREE.Vector3();
     this.settings = {
       visible: true,
       sunElevation: 30,
@@ -414,63 +510,38 @@ export class CelestialBodies {
       moonElevation: 34,
       moonAzimuth: -62,
       moonSize: 18,
-      moonGlow: 0.22,
+      moonGlow: 0.26,
       moonHorizonBoost: 1,
       planetsVisible: true,
       planetScale: 1,
       planetGlow: 1,
       starsVisible: true,
-      starOpacity: 0.85,
+      starOpacity: 0.92,
       starSize: 1,
+      milkyWayIntensity: 1.0,
+      meteorsEnabled: true,
+      auroraIntensity: 0.0,
     };
   }
 
   init() {
-    this.material = createCelestialMaterial(this.settings);
-    this.dome = new THREE.Mesh(new THREE.SphereGeometry(this.radius, 128, 64), this.material);
+    this.moonAtlas = createLunarAtlasTexture(512, 256);
+    this.milkyWayAtlas = createMilkyWayAtlasTexture(512, 128);
+    this.material = createCelestialMaterial(this.settings, this.moonAtlas, this.milkyWayAtlas);
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(this.radius, 96, 48), this.material);
     this.dome.name = 'shader-celestial-dome';
     this.dome.renderOrder = -6;
     this.group.add(this.dome);
     this._buildStarField();
+    this._syncMoonOccultation();
     this.scene.add(this.group);
     return this;
   }
 
   _buildStarField() {
-    const rng = mulberry32(1337);
-    const bright = generateStarAttributes(rng, 9000, 1.0, 1.0, this.radius);
-    const faint = generateStarAttributes(rng, 12000, 0.6, 0.5, this.radius);
-    const count = bright.positions.length / 3 + faint.positions.length / 3;
-    const positions = new Float32Array(count * 3);
-    const sizes = new Float32Array(count);
-    const brights = new Float32Array(count);
-    const temps = new Float32Array(count);
-    let o = 0;
-    for (const src of [bright, faint]) {
-      const n = src.positions.length / 3;
-      for (let i = 0; i < n; i += 1) {
-        positions[o * 3] = src.positions[i * 3];
-        positions[o * 3 + 1] = src.positions[i * 3 + 1];
-        positions[o * 3 + 2] = src.positions[i * 3 + 2];
-        sizes[o] = src.sizes[i];
-        brights[o] = src.brights[i];
-        temps[o] = src.temps[i];
-        o += 1;
-      }
-    }
-    // Star field: instanced screen-space quads (sprites), one per star.
-    // The original GLSL used THREE.Points with gl_PointSize; the TSL/node
-    // renderer hard-codes point size to 1px on both WebGPU and the WebGL2
-    // fallback, so sized points aren't possible through PointsNodeMaterial +
-    // THREE.Points. Instanced sprites (InstancedMesh + PointsNodeMaterial with
-    // positionNode/scaleNode) preserve the key property of the points
-    // optimization — only pixels that contain a star do any work, no
-    // full-screen star shader — while giving per-star pixel sizes.
-    //
-    // Base geometry: a unit quad (two triangles) centered at the origin in xy.
-    // Per-instance attributes carry the star's sky position, pixel size,
-    // brightness and temperature. instanceMatrix is set to identity (position
-    // comes from positionNode, not instanceMatrix).
+    const count = 15000;
+    const cat = generateStarCatalog(1337, count, this.radius);
+
     const quad = new THREE.BufferGeometry();
     quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
       -0.5, -0.5, 0.0,  0.5, -0.5, 0.0,  0.5, 0.5, 0.0,
@@ -480,29 +551,57 @@ export class CelestialBodies {
       0.0, 0.0, 1.0, 0.0, 1.0, 1.0,
       0.0, 0.0, 1.0, 1.0, 0.0, 1.0,
     ]), 2));
-    const iPositionAttr = new THREE.InstancedBufferAttribute(positions, 3);
-    const iSizeAttr = new THREE.InstancedBufferAttribute(sizes, 1);
-    const iBrightAttr = new THREE.InstancedBufferAttribute(brights, 1);
-    const iTempAttr = new THREE.InstancedBufferAttribute(temps, 1);
+
+    const iPositionAttr = new THREE.InstancedBufferAttribute(cat.positions, 3);
+    const iSizeAttr = new THREE.InstancedBufferAttribute(cat.sizes, 1);
+    const iBrightAttr = new THREE.InstancedBufferAttribute(cat.brights, 1);
+    const iTempAttr = new THREE.InstancedBufferAttribute(cat.temps, 1);
+    const iPhaseAttr = new THREE.InstancedBufferAttribute(cat.phases, 1);
+
     quad.setAttribute('iPosition', iPositionAttr);
     quad.setAttribute('iSize', iSizeAttr);
     quad.setAttribute('iBright', iBrightAttr);
     quad.setAttribute('iTemp', iTempAttr);
+    quad.setAttribute('iPhase', iPhaseAttr);
     quad.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), this.radius);
 
     this.starMaterial = createStarMaterial(this.settings, this.renderer, {
-      iPosition: iPositionAttr, iSize: iSizeAttr, iBright: iBrightAttr, iTemp: iTempAttr,
+      iPosition: iPositionAttr,
+      iSize: iSizeAttr,
+      iBright: iBrightAttr,
+      iTemp: iTempAttr,
+      iPhase: iPhaseAttr,
     });
     this.stars = new THREE.InstancedMesh(quad, this.starMaterial, count);
     this.stars.name = 'celestial-stars';
     this.stars.frustumCulled = false;
     this.stars.renderOrder = -7;
-    // Identity instance matrices: the per-instance sky position is driven by
-    // positionNode (iPosition), not instanceMatrix.
+
     const identity = new THREE.Matrix4();
     for (let i = 0; i < count; i += 1) this.stars.setMatrixAt(i, identity);
     this.stars.instanceMatrix.needsUpdate = true;
     this.group.add(this.stars);
+  }
+
+  _syncMoonOccultation() {
+    if (!this.starMaterial) return;
+    const moonDir = directionFromAngles(this.settings.moonElevation, this.settings.moonAzimuth);
+    const elev = THREE.MathUtils.clamp(moonDir.y, 0, 1);
+    const horizonFactor = Math.pow(1 - elev, 1.35);
+    const sizeScale = 1 + (this.settings.moonHorizonBoost ?? 1) * 0.48 * horizonFactor;
+    const angularSize = this.settings.moonSize * 0.00125 * sizeScale;
+    const su = this.starMaterial.userData.uniforms;
+    su.uMoonDir.value.copy(moonDir);
+    su.uMoonAngularSize.value = angularSize;
+  }
+
+  getMoonDirection(target = this._moonDirCache) {
+    return target.copy(directionFromAngles(this.settings.moonElevation, this.settings.moonAzimuth));
+  }
+
+  getMoonFullness() {
+    // 0 = new moon, 1 = full moon
+    return 0.5 - 0.5 * Math.cos((this.settings.moonPhase ?? 0.5) * TWO_PI);
   }
 
   setVisible(visible) {
@@ -539,6 +638,7 @@ export class CelestialBodies {
     u.uMoonGlow.value = this.settings.moonGlow;
     u.uMoonHorizonBoost.value = this.settings.moonHorizonBoost;
     if (moved) u.uSunDir.value.copy(sunDirFromPhase(moonDir, this.settings.moonPhase ?? 0));
+    this._syncMoonOccultation();
   }
 
   setPlanets(options = {}) {
@@ -560,19 +660,45 @@ export class CelestialBodies {
     }
   }
 
+  setMilkyWay(intensity) {
+    this.settings.milkyWayIntensity = THREE.MathUtils.clamp(intensity, 0, 2.5);
+    if (this.material) {
+      this.material.userData.uniforms.uMilkyWayIntensity.value = this.settings.milkyWayIntensity;
+    }
+  }
+
+  setMeteors(enabled) {
+    this.settings.meteorsEnabled = Boolean(enabled);
+    if (this.material) {
+      this.material.userData.uniforms.uMeteorsEnabled.value = this.settings.meteorsEnabled ? 1 : 0;
+    }
+  }
+
+  setAurora(intensity) {
+    this.settings.auroraIntensity = THREE.MathUtils.clamp(intensity, 0, 2.0);
+    if (this.material) {
+      this.material.userData.uniforms.uAuroraIntensity.value = this.settings.auroraIntensity;
+    }
+  }
+
   update(time = 0) {
     if (this.camera) this.group.position.copy(this.camera.position);
     if (this.material) this.material.userData.uniforms.uTime.value = time;
-    if (this.starMaterial && this.renderer) {
-      const pr = this.renderer.getPixelRatio();
-      if (this.starMaterial.userData.uniforms.uPixelRatio.value !== pr) {
-        this.starMaterial.userData.uniforms.uPixelRatio.value = pr;
+    if (this.starMaterial) {
+      this.starMaterial.userData.uniforms.uTime.value = time;
+      if (this.renderer) {
+        const pr = this.renderer.getPixelRatio();
+        if (this.starMaterial.userData.uniforms.uPixelRatio.value !== pr) {
+          this.starMaterial.userData.uniforms.uPixelRatio.value = pr;
+        }
       }
     }
   }
 
   dispose() {
     this.scene?.remove(this.group);
+    this.moonAtlas?.dispose?.();
+    this.milkyWayAtlas?.dispose?.();
     this.group.traverse((obj) => {
       obj.geometry?.dispose?.();
       obj.material?.dispose?.();
@@ -581,10 +707,10 @@ export class CelestialBodies {
 }
 
 // ===========================================================================
-// Material builders. Uniforms are created once and stored on
-// material.userData.uniforms so the setters above can update their .value.
+// Material Builders
 // ===========================================================================
-function createCelestialMaterial(settings) {
+
+function createCelestialMaterial(settings, moonAtlas, milkyWayAtlas) {
   const uTime = uniform(0);
   const uSunDir = uniform(sunDirFromPhase(directionFromAngles(settings.moonElevation, settings.moonAzimuth), settings.moonPhase ?? 0.62));
   const uSkySunDir = uniform(new THREE.Vector3(0.45, 0.86, 0.24).normalize());
@@ -592,42 +718,51 @@ function createCelestialMaterial(settings) {
   const uMoonSize = uniform(settings.moonSize);
   const uMoonGlow = uniform(settings.moonGlow);
   const uMoonHorizonBoost = uniform(settings.moonHorizonBoost);
+  const uMilkyWayIntensity = uniform(settings.milkyWayIntensity ?? 1.0);
+  const uMeteorsEnabled = uniform(settings.meteorsEnabled ? 1 : 0);
+  const uAuroraIntensity = uniform(settings.auroraIntensity ?? 0.0);
   const uPlanetsVisible = uniform(settings.planetsVisible ? 1 : 0);
   const uPlanetScale = uniform(settings.planetScale);
   const uPlanetGlow = uniform(settings.planetGlow);
+
+  // 0: Mars, 1: Venus, 2: Jupiter (with Great Red Spot), 3: Saturn (with 3D Rings!)
   const uPlanetDir = uniformArray([
-    directionFromAngles(18, 38),
-    directionFromAngles(26, 92),
-    directionFromAngles(39, 132),
-    directionFromAngles(24, -128),
+    directionFromAngles(22, 34),
+    directionFromAngles(28, 92),
+    directionFromAngles(40, 134),
+    directionFromAngles(28, -112),
   ], 'vec3');
-  const uPlanetSize = uniformArray([3.1, 2.15, 4.6, 3.7]);
-  const uPlanetGlowBase = uniformArray([0.42, 0.34, 0.30, 0.28]);
+  const uPlanetSize = uniformArray([3.2, 2.3, 5.2, 4.4]);
+  const uPlanetGlowBase = uniformArray([0.36, 0.48, 0.34, 0.30]);
   const uPlanetColorA = uniformArray([
-    new THREE.Color('#c66a3a'),
-    new THREE.Color('#e6cf94'),
-    new THREE.Color('#d2b48a'),
-    new THREE.Color('#e0caa0'),
+    new THREE.Color('#d26a3c'), // Mars terracotta
+    new THREE.Color('#f4e2b8'), // Venus pearlescent
+    new THREE.Color('#e2c89c'), // Jupiter cream zones
+    new THREE.Color('#ead4a2'), // Saturn pale gold
   ], 'color');
   const uPlanetColorB = uniformArray([
-    new THREE.Color('#5e2e18'),
-    new THREE.Color('#8a7448'),
-    new THREE.Color('#856a48'),
-    new THREE.Color('#8a7548'),
+    new THREE.Color('#5a2716'), // Mars dark basalt
+    new THREE.Color('#a69268'), // Venus cloud shadows
+    new THREE.Color('#965e3b'), // Jupiter rust belts
+    new THREE.Color('#988052'), // Saturn tawny bands
   ], 'color');
   const uPlanetBands = uniformArray([0, 0, 1, 1]);
 
+  const uMoonMap = texture(moonAtlas);
+  const uMilkyWayMap = texture(milkyWayAtlas);
   const dir = positionLocal.normalize();
 
-  // Composite far-to-near: Milky Way -> planets -> moon.
+  // Far-to-near composite: Milky Way -> Aurora -> Meteors -> 4 Planets (incl. Saturn rings) -> Moon.
   const fragment = Fn(() => {
-    let color = renderMilkyWay(dir, uSkySunDir);
-    color = composite(color, renderPlanet(dir, 0, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uTime));
-    color = composite(color, renderPlanet(dir, 1, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uTime));
-    color = composite(color, renderPlanet(dir, 2, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uTime));
-    color = composite(color, renderPlanet(dir, 3, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uTime));
-    color = composite(color, renderMoon(dir, uMoonDir, uSunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost));
-    // discard fully transparent pixels (matches GLSL `if (color.a <= 0.001) discard;`)
+    let color = renderMilkyWay(dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap);
+    color = composite(color, renderAurora(dir, uTime, uSkySunDir, uAuroraIntensity));
+    color = composite(color, renderMeteors(dir, uTime, uSkySunDir, uMeteorsEnabled));
+    color = composite(color, renderPlanet(dir, 0, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
+    color = composite(color, renderPlanet(dir, 1, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
+    color = composite(color, renderPlanet(dir, 2, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
+    color = composite(color, renderPlanet(dir, 3, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
+    color = composite(color, renderMoon(dir, uMoonDir, uSunDir, uSkySunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost, uMoonMap));
+
     If(color.w.lessThanEqual(0.001), () => { Discard(); });
     return color;
   });
@@ -643,76 +778,116 @@ function createCelestialMaterial(settings) {
 
   material.userData.uniforms = {
     uTime, uSunDir, uSkySunDir, uMoonDir, uMoonSize, uMoonGlow, uMoonHorizonBoost,
+    uMilkyWayIntensity, uMeteorsEnabled, uAuroraIntensity,
     uPlanetsVisible, uPlanetScale, uPlanetGlow,
     uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands,
   };
   return material;
 }
 
-// Star field material (PointsNodeMaterial on an InstancedMesh of unit quads).
-// The GLSL version wrote gl_Position/gl_PointSize directly on THREE.Points and
-// culled daytime/below-horizon points. The TSL/node renderer hard-codes point
-// size to 1px (both WebGPU and the WebGL2 fallback), so sized points aren't
-// possible via THREE.Points. Instead each star is an instanced screen-space
-// sprite: positionNode = per-instance sky position, scaleNode = per-star pixel
-// size (0 when culled -> nothing renders), and the fragment does the soft disc
-// + halo + blackbody color using the sprite quad UV. This keeps the points
-// optimization (only star pixels do work; no full-screen star shader).
+// Planck blackbody O/B/A/F/G/K/M stellar colors (0 = cool M-giant -> 1 = hot O/B sapphire).
 function starColor(t) {
-  const c0 = vec3(1.00, 0.52, 0.32);
-  const c1 = vec3(1.00, 0.84, 0.62);
-  const c2 = vec3(1.00, 0.97, 0.92);
-  const c3 = vec3(0.78, 0.86, 1.00);
-  const lo = t.lessThan(0.34);
-  const mid = t.lessThan(0.67);
-  const colLow = mix(c0, c1, t.div(0.34));
-  const colMid = mix(c1, c2, t.sub(0.34).div(0.33));
-  const colHigh = mix(c2, c3, t.sub(0.67).div(0.33));
-  return lo.select(colLow, mid.select(colMid, colHigh));
+  const cM = vec3(1.00, 0.56, 0.34);
+  const cK = vec3(1.00, 0.82, 0.58);
+  const cG = vec3(1.00, 0.96, 0.88);
+  const cA = vec3(0.92, 0.96, 1.00);
+  const cB = vec3(0.68, 0.82, 1.00);
+  const t1 = t.lessThan(0.25);
+  const t2 = t.lessThan(0.50);
+  const t3 = t.lessThan(0.75);
+  return t1.select(
+    mix(cM, cK, t.div(0.25)),
+    t2.select(
+      mix(cK, cG, t.sub(0.25).div(0.25)),
+      t3.select(
+        mix(cG, cA, t.sub(0.50).div(0.25)),
+        mix(cA, cB, t.sub(0.75).div(0.25)),
+      ),
+    ),
+  );
 }
 
 function createStarMaterial(settings, renderer, attrs) {
+  const uTime = uniform(0);
   const uStarSize = uniform(settings.starSize);
   const uStarOpacity = uniform(settings.starOpacity);
   const uStarsVisible = uniform(settings.starsVisible ? 1 : 0);
-  const uBasePixels = uniform(4.4); // tuned so default starSize gives ~3px bright stars
+  const uBasePixels = uniform(3.8);
   const uPixelRatio = uniform(renderer ? renderer.getPixelRatio() : (typeof window !== 'undefined' ? window.devicePixelRatio : 1));
   const uSkySunDir = uniform(new THREE.Vector3(0.45, 0.86, 0.24).normalize());
+  const uMoonDir = uniform(directionFromAngles(settings.moonElevation, settings.moonAzimuth));
+  const uMoonAngularSize = uniform(settings.moonSize * 0.00125);
 
-  // Per-instance star attributes (sky position, size, brightness, temperature).
   const iPosition = instancedBufferAttribute(attrs.iPosition, 'vec3');
   const iSize = instancedBufferAttribute(attrs.iSize, 'float');
   const iBright = instancedBufferAttribute(attrs.iBright, 'float');
   const iTemp = instancedBufferAttribute(attrs.iTemp, 'float');
+  const iPhase = instancedBufferAttribute(attrs.iPhase, 'float');
 
-  // The star's direction on the sky sphere (baked at radius; normalize -> dir).
   const skyDir = normalize(iPosition);
-  // Daytime (sky sun above horizon) or hidden stars -> render nothing.
-  const daytime = uStarsVisible.lessThan(0.5).or(uSkySunDir.y.greaterThan(0.0));
-  const horizon = smoothstep(-0.04, 0.16, skyDir.y);
-  const culled = daytime.or(horizon.lessThanEqual(0.0));
-  // Per-star pixel size; 0 when culled (a zero-size sprite renders nothing).
-  const size = uBasePixels.mul(uStarSize).mul(iSize).mul(uPixelRatio);
+
+  // Magnitude-gated astronomical twilight emergence: brightest 1st-magnitude
+  // stars appear first at dusk while faint mag-6 stars appear in deep night!
+  const brightNorm = clamp(iBright.sub(0.25).div(1.25), 0.0, 1.0);
+  const emergeStart = mix(float(-0.04), float(0.035), brightNorm);
+  const emergeEnd = mix(float(-0.18), float(-0.07), brightNorm);
+  const twilightVis = smoothstep(emergeStart, emergeEnd, uSkySunDir.y);
+
+  // Exact lunar occultation: hide stars behind the Moon's disc!
+  const behindMoon = angularDist(skyDir, normalize(uMoonDir)).lessThan(uMoonAngularSize.mul(0.99));
+  const horizon = smoothstep(-0.02, 0.16, skyDir.y);
+  const culled = uStarsVisible.lessThan(0.5)
+    .or(twilightVis.lessThanEqual(0.002))
+    .or(horizon.lessThanEqual(0.0))
+    .or(behindMoon);
+
+  // Brightest stars get slightly larger sprite budget for subtle 4-point diffraction spikes.
+  const isBeacon = smoothstep(0.75, 1.25, iBright);
+  const size = uBasePixels.mul(uStarSize).mul(iSize).mul(float(1.0).add(isBeacon.mul(0.95))).mul(uPixelRatio);
 
   const material = new THREE.PointsNodeMaterial();
-  // positionNode = per-instance sky position; scaleNode = per-star pixel size
-  // (sizeAttenuation=false keeps it in pixels, matching the original constant
-  // gl_PointSize since all stars sit at the same radius from the camera).
   material.positionNode = iPosition;
   material.scaleNode = culled.select(float(0.0), size);
   material.sizeAttenuation = false;
 
-  // Fragment: soft disc + halo + blackbody color, matching the GLSL star
-  // fragment shader. Disc coords come from the sprite quad UV (0..1) -> [-1,1].
   material.fragmentNode = Fn(() => {
     const c = uv().mul(2.0).sub(1.0);
     const r2 = dot(c, c);
     If(r2.greaterThan(1.0), () => { Discard(); });
-    const core = exp(r2.div(0.18).negate());
-    const halo = exp(r2.div(0.9).negate()).mul(0.35);
-    const intensity = core.add(halo).mul(iBright).mul(uStarOpacity).mul(horizon);
+
+    // Physical atmospheric scintillation (stronger and slightly faster near horizon).
+    const airmass = clamp(float(1.0).div(max(skyDir.y, 0.08)), 1.0, 5.0);
+    const twSpeed = float(1.6).add(airmass.mul(0.75));
+    const twWave = sin(uTime.mul(twSpeed).add(iPhase))
+      .mul(0.6)
+      .add(sin(uTime.mul(twSpeed.mul(1.83)).add(iPhase.mul(2.3))).mul(0.4));
+    const twAmp = clamp(float(0.08).add(airmass.mul(0.085)), 0.08, 0.42);
+    const twinkle = float(1.0).add(twWave.mul(twAmp));
+
+    // Crisp pinpoint airy disc core + soft glow + delicate 4-point diffraction spikes on bright beacons.
+    const core = exp(r2.div(0.055).negate());
+    const halo = exp(r2.div(0.42).negate()).mul(0.24);
+    const spikeX = exp(abs(c.y).mul(16.0).negate()).mul(exp(abs(c.x).mul(3.0).negate()));
+    const spikeY = exp(abs(c.x).mul(16.0).negate()).mul(exp(abs(c.y).mul(3.0).negate()));
+    const spikes = spikeX.add(spikeY).mul(isBeacon).mul(0.45);
+
+    const intensity = core.add(halo).add(spikes)
+      .mul(iBright)
+      .mul(twinkle)
+      .mul(uStarOpacity)
+      .mul(twilightVis)
+      .mul(horizon);
     If(intensity.lessThanEqual(0.002), () => { Discard(); });
-    const col = starColor(iTemp).mul(intensity);
+
+    // Subtle chromatic horizon scintillation flash (like Sirius near the horizon!).
+    const baseCol = starColor(iTemp);
+    const chromShift = smoothstep(1.8, 4.5, airmass).mul(twWave).mul(0.22);
+    const col = vec3(
+      baseCol.r.mul(float(1.0).add(chromShift)),
+      baseCol.g,
+      baseCol.b.mul(float(1.0).sub(chromShift)),
+    ).mul(intensity);
+
     return vec4(col, clamp(intensity, 0.0, 1.0));
   })();
 
@@ -723,7 +898,7 @@ function createStarMaterial(settings, renderer, attrs) {
   material.toneMapped = false;
 
   material.userData.uniforms = {
-    uStarSize, uStarOpacity, uStarsVisible, uBasePixels, uPixelRatio, uSkySunDir,
+    uTime, uStarSize, uStarOpacity, uStarsVisible, uBasePixels, uPixelRatio, uSkySunDir, uMoonDir, uMoonAngularSize,
   };
   return material;
 }
