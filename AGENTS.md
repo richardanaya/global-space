@@ -54,10 +54,10 @@ Notes on packages:
   - `"metaverse-celestial"` → `"./packages/celestial/index.js"`
   - `"metaverse-vegetation"` → `"./packages/vegetation/index.js"`
 - **CDN pins (jsDelivr):**
-  - `"three"` → `https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.webgpu.js`
-  - `"three/webgpu"` → `https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.webgpu.js`
-  - `"three/tsl"` → `https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.tsl.js`
-  - `"three/addons/"` → `https://cdn.jsdelivr.net/npm/three@0.185.0/examples/jsm/`
+  - `"three"` → `https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js`
+  - `"three/webgpu"` → `https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js`
+  - `"three/tsl"` → `https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js`
+  - `"three/addons/"` → `https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/`
   - `"@dimforge/rapier3d-compat"` → `https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.19.3/rapier.mjs`
 
 Why `"three"` itself maps to `three.webgpu.js`: modules importing `'three'` and modules importing `'three/webgpu'` must share a single `THREE` runtime instance. Pinning `0.185.0` satisfies every package's peer dependency range (including `metaverse-sky`'s `^0.185.0` and `metaverse-avatar`'s `>=0.184.0`).

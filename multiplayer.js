@@ -18,9 +18,12 @@ const LOCO_GLB = new URL('./packages/avatar/anims/UAL1_Standard.glb', import.met
 const LOCO_ANIMS = {
   walk: 'Walk_Loop',
   run: 'Jog_Fwd_Loop',
+  sprint: 'Sprint_Loop',
   stand: 'Idle_Loop',
   jump: 'Jump_Start',
-  hover: 'Swim_Idle_Loop',
+  jumpLoop: 'Jump_Loop',
+  jumpLand: 'Jump_Land',
+  hover: 'Jump_Loop',
   crouchIdle: 'Crouch_Idle_Loop',
   crouchWalk: 'Crouch_Fwd_Loop',
 };

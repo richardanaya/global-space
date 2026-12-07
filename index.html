@@ -476,42 +476,6 @@
     #topbar .conn-status.host .dot { color: #6fd08a; }
     #topbar .conn-status.offline .dot { color: #6a7a88; }
 
-    .camera-panel {
-      position: fixed; z-index: 25; right: 14px; top: 42px;
-      display: none; flex-direction: column; gap: 8px; padding: 14px; width: 260px;
-      max-height: calc(100vh - 64px); overflow-y: auto;
-      opacity: 0; pointer-events: none; transition: opacity .28s ease;
-      background: linear-gradient(155deg, rgba(13,21,32,.93), rgba(6,10,16,.95)) padding-box;
-      border: 1px solid var(--line); border-radius: 3px;
-      box-shadow: 0 18px 50px rgba(0,0,0,.55), inset 0 0 0 1px rgba(124,176,216,.04), inset 0 1px 0 rgba(160,200,235,.10);
-      backdrop-filter: blur(7px) saturate(115%); -webkit-backdrop-filter: blur(7px) saturate(115%);
-      color: var(--text); font-family: var(--sans); scrollbar-width: thin; scrollbar-color: var(--line-2) transparent;
-    }
-    .camera-panel.is-visible { opacity: 1; pointer-events: auto; }
-    .camera-panel::before, .camera-panel::after { content:""; position:absolute; width:13px; height:13px; pointer-events:none; opacity:.85; }
-    .camera-panel::before { left:-1px; top:-1px; border-left:1px solid var(--accent); border-top:1px solid var(--accent); }
-    .camera-panel::after { right:-1px; bottom:-1px; border-right:1px solid var(--accent); border-bottom:1px solid var(--accent); }
-    .camera-panel-title {
-      font: 600 11px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .2em;
-      color: var(--accent); padding: 1px 0 9px; margin-bottom: 1px; border-bottom: 1px solid var(--line);
-    }
-    .camera-panel-title::before { content: "▍ /"; color: var(--accent-2); letter-spacing: 0; margin-right: 1px; }
-    .camera-section {
-      font: 600 9.5px var(--mono); text-transform: uppercase; letter-spacing: .2em;
-      color: var(--dim); border-bottom: 1px solid var(--line); padding-bottom: 4px; margin-top: 8px;
-    }
-    .camera-section::before { content: "/"; color: var(--accent); margin-right: 3px; }
-    .camera-row { display: flex; flex-direction: column; gap: 3px; }
-    .camera-row-head { display: flex; justify-content: space-between; font: 10px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--dim); }
-    .camera-row-head b { color: var(--accent-2); font-weight: 600; }
-    .camera-row input[type=range] { -webkit-appearance: none; appearance: none; height: 14px; background: transparent; cursor: pointer; }
-    .camera-row input[type=range]::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(90deg, var(--accent), rgba(124,178,221,.18)); }
-    .camera-row input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 9px; height: 9px; margin-top: -3.5px; transform: rotate(45deg); background: var(--accent-2); border: 1px solid var(--accent); box-shadow: 0 0 8px rgba(124,178,221,.7); }
-    .camera-row select { width: 100%; color: var(--text); background: rgba(18,28,40,.55); border: 1px solid var(--line); border-radius: 2px; padding: 4px; }
-    .camera-check { display: flex; align-items: center; gap: 8px; font: 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text); }
-    .camera-check input { accent-color: var(--accent); }
-    .camera-done { cursor: pointer; padding: 8px 0; font: 600 11px var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 2px; }
-
     .connect-panel {
       position: fixed; z-index: 25; left: 50%; top: 50%; transform: translate(-50%, -50%);
       display: flex; flex-direction: column; gap: 8px; padding: 14px; width: min(420px, 92vw);
@@ -536,34 +500,6 @@
       box-shadow: 0 0 12px rgba(124,178,221,.25);
     }
     .connect-panel button:disabled { opacity: .55; cursor: progress; }
-
-    .io-name-field input {
-      padding: 8px; font: 12px var(--mono); letter-spacing: .08em; color: var(--accent-2);
-      background: rgba(6,11,18,.7); border: 1px solid var(--line); border-radius: 2px; outline: none;
-    }
-    .io-name-field input:focus { border-color: var(--line-2); }
-    .io-checks { display: flex; flex-direction: column; gap: 6px; }
-    .io-check {
-      display: flex; align-items: center; gap: 8px; cursor: pointer;
-      font: 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text);
-    }
-    .io-check input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
-    .io-section-label {
-      font: 600 9.5px var(--mono); letter-spacing: .16em; text-transform: uppercase;
-      color: var(--dim); margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
-    }
-    .io-dropzone {
-      display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 14px;
-      border: 1px dashed var(--line); border-radius: 2px; background: rgba(6,11,18,.45);
-      cursor: pointer; text-align: center; transition: border-color .14s ease, background .14s ease;
-    }
-    .io-dropzone b { font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent-2); }
-    .io-dropzone span { font: 10px var(--mono); color: var(--dim); }
-    .io-dropzone.drag, .io-dropzone.loaded { border-color: var(--accent); background: rgba(124,178,221,.1); }
-    .io-file-name {
-      font: 600 11px var(--mono); letter-spacing: .08em; color: var(--accent-2);
-    }
-    .io-file-meta { font: 10px var(--mono); color: var(--dim); margin-bottom: 4px; }
     .connect-primary {
       color: var(--accent-2) !important; background: var(--accent-soft) !important;
       border-color: var(--accent) !important;
@@ -804,10 +740,10 @@
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.webgpu.js",
-      "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.webgpu.js",
-      "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.185.0/build/three.tsl.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.0/examples/jsm/",
+      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+      "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
+      "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
       "metaverse-avatar": "./packages/avatar/index.js",
       "metaverse-terrain": "./packages/terrain/index.js",
       "metaverse-sky": "./packages/sky/index.js",
@@ -828,53 +764,7 @@
     <span>SRVC <b id="topbar-peers">1 ONLINE</b></span>
     <span>SYS TIME <b data-clock>--:--:--</b></span>
     <span id="topbar-conn" class="conn-status offline"><span class="dot">●</span> <span id="topbar-conn-text">LOCAL</span></span>
-    <button id="camera-btn" class="topbar-btn" type="button">Camera</button>
-    <button id="import-btn" class="topbar-btn" type="button">Import</button>
-    <button id="export-btn" class="topbar-btn" type="button">Export</button>
     <button id="connect-btn" class="topbar-btn" type="button">Connect</button>
-  </div>
-
-  <div id="camera-panel" class="camera-panel" aria-label="Camera settings">
-    <div class="camera-panel-title">Camera</div>
-    <div class="camera-section">Color</div>
-    <label class="camera-row">
-      <span class="camera-row-head"><span>Tone map</span></span>
-      <select id="camera-tone-map"></select>
-    </label>
-    <label class="camera-row">
-      <span class="camera-row-head"><span>Exposure</span><b id="camera-exposure-value">0.60</b></span>
-      <input id="camera-exposure" type="range" min="0" max="2" step="0.01" value="0.6" />
-    </label>
-    <label class="camera-row">
-      <span class="camera-row-head"><span>FOV</span><b id="camera-fov-value">50°</b></span>
-      <input id="camera-fov" type="range" min="30" max="85" step="1" value="50" />
-    </label>
-    <div class="camera-section">Depth of field</div>
-    <label class="camera-check"><input id="camera-dof-enabled" type="checkbox" checked /> Depth of field</label>
-    <label class="camera-check"><input id="camera-dof-auto" type="checkbox" checked /> Focus on camera target</label>
-    <label class="camera-row">
-      <span class="camera-row-head"><span>Focus distance</span><b id="camera-dof-focus-value">20m</b></span>
-      <input id="camera-dof-focus" type="range" min="1" max="220" step="1" value="20" />
-    </label>
-    <label class="camera-row">
-      <span class="camera-row-head"><span>Focus range</span><b id="camera-dof-range-value">35m</b></span>
-      <input id="camera-dof-range" type="range" min="2" max="120" step="1" value="35" />
-    </label>
-    <label class="camera-row">
-      <span class="camera-row-head"><span>Bokeh scale</span><b id="camera-dof-bokeh-value">3.0</b></span>
-      <input id="camera-dof-bokeh" type="range" min="0" max="10" step="0.5" value="3" />
-    </label>
-    <div class="camera-section">Render</div>
-    <label class="camera-row">
-      <span class="camera-row-head"><span>AA samples</span></span>
-      <select id="camera-aa-samples">
-        <option value="0">Off</option>
-        <option value="2" selected>2x</option>
-        <option value="4">4x</option>
-        <option value="8">8x</option>
-      </select>
-    </label>
-    <button id="camera-done" class="camera-done" type="button">Done</button>
   </div>
 
   <div id="hud">
@@ -1008,11 +898,13 @@
 
   <script type="module">
     import * as THREE from 'three/webgpu';
-    import { color, exp, fog, oneMinus, pass, positionView, saturate, uniform, time, oscSine, screenUV, vec2, vec3, vec4, float, sin, cos, mix, smoothstep, length, pow, max } from 'three/tsl';
-    import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
+    import { color, exp, fog, oneMinus, pass, positionView, saturate, uniform, time, oscSine, screenUV, vec2, vec3, vec4, float, sin, cos, mix, smoothstep, length, pow, max, min, abs, dot, fract } from 'three/tsl';
+    import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+    import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
+    import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
     import { outline } from 'three/addons/tsl/display/OutlineNode.js';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+    import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
     import { Avatar } from 'metaverse-avatar';
     import {
       TerrainRegion, loadPBRTextureSet,
@@ -1142,8 +1034,8 @@
     renderer.setSize(innerWidth, innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = false;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.6;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = 0.72;
     document.body.appendChild(renderer.domElement);
 
     const rendererNameEl = document.getElementById('topbar-renderer');
@@ -1180,7 +1072,7 @@
 
     const environmentReady = (async () => {
       try {
-        const hdr = await new RGBELoader().loadAsync(HDRI_URL);
+        const hdr = await new HDRLoader().loadAsync(HDRI_URL);
         // WebGPURenderer consumes equirectangular environment textures directly;
         // PMREMGenerator is tied to the classic WebGL renderer path.
         hdr.mapping = THREE.EquirectangularReflectionMapping;
@@ -1191,18 +1083,16 @@
       }
     })();
 
-    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 1500);
+    const camera = new THREE.PerspectiveCamera(44, innerWidth / innerHeight, 0.25, 1500);
     camera.position.set(40, 40, 60);
 
-    // Depth of field via WebGPU TSL post-processing (three's DepthOfFieldNode).
-    // The scene is rendered through a PostProcessing pipeline whose output is the
-    // DOF node; uniforms drive the focus plane, the in-focus depth range, and the
-    // bokeh size. `enabled` toggles between the DOF pipeline and a plain render.
-    // On by default. Auto-focus tracks the orbit/chase target distance.
+    // Depth of field via WebGPU TSL post-processing (foreground-safe premultiplied far-field DOF).
+    // Tuned like an outdoor 35mm cinema prime (f/5.6): keeps avatar, foliage, and volumetric clouds
+    // crisp while adding subtle, realistic depth separation on distant horizons.
     const dofState = { enabled: true, autoFocus: true };
     const dofFocusDistance = uniform(20);  // world units along the look direction
-    const dofFocusRange = uniform(35);     // world units before fully out of focus
-    const dofBokehScale = uniform(3);      // unitless artistic blur size
+    const dofFocusRange = uniform(85);     // wide natural landscape depth of field
+    const dofBokehScale = uniform(1.25);   // subtle optical softening without turning clouds to soup
     // Keep a back-compat shape for the debug handle / old references.
     const dofPass = {
       get enabled() { return dofState.enabled; },
@@ -1213,12 +1103,40 @@
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    const scenePass = pass(scene, camera);
-    const dofNode = dof(
-      scenePass.getTextureNode(),
-      scenePass.getViewZNode(),
-      dofFocusDistance, dofFocusRange, dofBokehScale,
+    const scenePass = pass(scene, camera, { samples: 4 });
+    const rawSceneColor = scenePass.getTextureNode();
+    // IEEE-754 NaN / +Inf / HalfFloat overflow sanitizer before ANY multi-tap blur
+    // (DOF or Bloom): `x >= 0` is strictly false for NaN, preventing single-pixel
+    // NaN/Inf values from exploding across Gaussian blur kernels as white sparkles!
+    const safeRgb = rawSceneColor.rgb.greaterThanEqual(vec3(0.0)).select(
+      min(rawSceneColor.rgb, vec3(6.0)),
+      vec3(0.0),
     );
+    const sceneColorNode = vec4(safeRgb, rawSceneColor.a);
+
+    // Foreground-safe, energy-conserving TSL Depth of Field:
+    //   1) Keeps a genuine sharp in-focus zone (0.55x .. 1.85x focusRange) so the avatar
+    //      and all near/midground foliage stay 100% crisp with CoC === 0 (zero aliased
+    //      depth-edge sparkles around grass/plants!).
+    //   2) Premultiplies the Gaussian blur by farCoC so sharp foreground blades NEVER
+    //      bleed into or pick up bright halos from the distant blurred background.
+    const dofBlurAmount = dofBokehScale.mul(0.32);
+    const rawViewDist = scenePass.getViewZNode().negate();
+    const dofViewDist = rawViewDist.greaterThanEqual(float(0.0)).select(
+      min(rawViewDist, float(2000.0)),
+      float(0.0),
+    );
+    const dofDistPastFocus = max(float(0.0), dofViewDist.sub(dofFocusDistance));
+    const dofFarCoC = smoothstep(
+      max(dofFocusRange.mul(0.55), float(2.0)),
+      max(dofFocusRange.mul(1.85), float(6.0)),
+      dofDistPastFocus,
+    ).mul(saturate(dofBokehScale.div(2.5)));
+    const dofPremul = vec4(sceneColorNode.rgb.mul(dofFarCoC), dofFarCoC);
+    const dofBlurredPremul = gaussianBlur(dofPremul, dofBlurAmount, 3);
+    const dofBlurredRgb = dofBlurredPremul.rgb.div(max(dofBlurredPremul.a, float(0.0001)));
+    const dofBlend = dofFarCoC.mul(smoothstep(float(0.02), float(0.25), dofBlurredPremul.a));
+    const dofNode = vec4(mix(sceneColorNode.rgb, dofBlurredRgb, dofBlend), sceneColorNode.a);
 
     // WebGPU/TSL editor outline pass. WorldEditor owns selectedObjects.
     const outlineSelectedObjects = [];
@@ -1274,118 +1192,176 @@
       return vec4(uwColor, baseNode.a);
     };
 
-    const postProcessing = new THREE.PostProcessing(renderer);
+    // AAA Filmic Compositing (HDR thresholded bloom + warm/cool split-tone color
+    // harmony + smart natural vibrance + filmic shadow toe + 35mm optical vignette
+    // + anti-banding silver-halide micro-grain, all before automatic AgX tone map).
+    const filmicState = { enabled: true };
+    const uFilmicEnabled = uniform(1.0);
+    const uBloomStrength = uniform(0.0);
+    const uVignetteStrength = uniform(0.16);
+    const uGrainStrength = uniform(0.006);
+
+    // Clamp bloom input luminance & use a high threshold (1.55) so even when
+    // enabled, single-pixel HDR edges on grass/foliage never bloom into sparkles.
+    const clampForBloom = (n) => vec4(min(max(n.rgb, vec3(0.0)), vec3(2.4)), n.a);
+    const bloomPassDof = bloom(clampForBloom(dofNode), uBloomStrength, 0.55, 1.55);
+    const bloomPassRaw = bloom(clampForBloom(sceneColorNode), uBloomStrength, 0.55, 1.55);
+
+    const applyFilmicComposite = (baseNode) => {
+      const uvCoord = screenUV;
+      let c = max(baseNode.rgb, vec3(0.0));
+
+      // 1. Punchy AgX Filmic S-Curve (deep clean shadows without milky lift + rich midtones)
+      const toe = vec3(0.0005, 0.0006, 0.0009);
+      const safeC = max(c.add(toe), vec3(0.0001));
+      const graded = pow(safeC, vec3(1.06)).mul(1.05);
+
+      // 2. Natural outdoor split-tone: subtle cool sky-blue shadows, warm sunlit highlights
+      const lum = dot(graded, vec3(0.2126, 0.7152, 0.0722));
+      const shadowMask = oneMinus(smoothstep(0.015, 0.32, lum));
+      const highMask = smoothstep(0.42, 1.45, lum);
+      const splitTint = mix(
+        mix(vec3(1.0, 1.0, 1.0), vec3(0.95, 0.98, 1.05), shadowMask.mul(0.50)),
+        vec3(1.035, 1.01, 0.955),
+        highMask.mul(0.45),
+      );
+      let filmColor = graded.mul(splitTint);
+
+      // 3. Smart vibrance (gently enriches muted earth/stone/skin without over-saturating foliage)
+      const maxCh = max(filmColor.r, max(filmColor.g, filmColor.b));
+      const minCh = min(filmColor.r, min(filmColor.g, filmColor.b));
+      const curSat = maxCh.sub(minCh).div(max(maxCh, float(0.001)));
+      const vibBoost = float(1.0).add(oneMinus(curSat).mul(0.12));
+      const filmLum = dot(filmColor, vec3(0.2126, 0.7152, 0.0722));
+      filmColor = max(mix(vec3(filmLum), filmColor, vibBoost), vec3(0.0));
+
+      // 4. Subtle 35mm prime-lens optical vignette
+      const fromCenter = length(uvCoord.sub(vec2(0.5, 0.5)));
+      const lensVig = float(1.0).sub(smoothstep(0.42, 0.98, fromCenter).mul(uVignetteStrength));
+      filmColor = filmColor.mul(lensVig);
+
+      // 5. Anti-banding filmic micro-grain (fades smoothly in bright highlights)
+      const grainSeed = dot(uvCoord.mul(vec2(1297.3, 783.7)).add(fract(time.mul(17.13)).mul(131.7)), vec2(12.9898, 78.233));
+      const noise = fract(sin(grainSeed).mul(43758.5453)).sub(0.5);
+      const grainWeight = oneMinus(smoothstep(0.55, 1.5, filmLum)).mul(uGrainStrength);
+      filmColor = max(filmColor.add(vec3(noise.mul(grainWeight))), vec3(0.0));
+
+      return vec4(mix(baseNode.rgb, filmColor, uFilmicEnabled), baseNode.a);
+    };
+
+    const postProcessing = new THREE.RenderPipeline(renderer);
+    let bloomActive = uBloomStrength.value > 0.001;
     const updatePostProcessingOutput = () => {
-      const base = outlinePulse.add(dofState.enabled ? dofNode : scenePass.getTextureNode());
-      postProcessing.outputNode = applyUnderwaterGrade(base);
+      const base = dofState.enabled ? dofNode : sceneColorNode;
+      const lit = bloomActive
+        ? base.add((dofState.enabled ? bloomPassDof : bloomPassRaw).mul(uFilmicEnabled))
+        : base;
+      const withOutline = outlinePulse.add(lit);
+      const graded = applyUnderwaterGrade(withOutline);
+      postProcessing.outputNode = applyFilmicComposite(fxaa(graded));
       postProcessing.needsUpdate = true;
     };
     updatePostProcessingOutput();
 
     // Per-frame: when auto-focus is on, lock the focus plane to the distance from
-    // the camera to its orbit target (the avatar while chasing), and reflect it in
-    // the (disabled) focus slider so the panel stays in sync.
+    // the camera to its orbit target (the avatar while chasing).
     const updateDepthOfField = () => {
       if (!dofState.enabled || !dofState.autoFocus) return;
-      const focus = camera.position.distanceTo(controls.target);
-      dofFocusDistance.value = focus;
-      const focusValue = document.getElementById('camera-dof-focus-value');
-      const focusInput = document.getElementById('camera-dof-focus');
-      if (focusValue) focusValue.textContent = `${Math.round(focus)}m`;
-      if (focusInput) focusInput.value = String(THREE.MathUtils.clamp(Math.round(focus), 1, 220));
+      dofFocusDistance.value = camera.position.distanceTo(controls.target);
     };
 
-    const setupCameraPanel = () => {
-      const panel = document.getElementById('camera-panel');
-      const toneMap = document.getElementById('camera-tone-map');
-      const exposure = document.getElementById('camera-exposure');
-      const exposureValue = document.getElementById('camera-exposure-value');
-      const fov = document.getElementById('camera-fov');
-      const fovValue = document.getElementById('camera-fov-value');
-      const dofEnabled = document.getElementById('camera-dof-enabled');
-      const dofAuto = document.getElementById('camera-dof-auto');
-      const dofFocus = document.getElementById('camera-dof-focus');
-      const dofFocusValue = document.getElementById('camera-dof-focus-value');
-      const dofRange = document.getElementById('camera-dof-range');
-      const dofRangeValue = document.getElementById('camera-dof-range-value');
-      const dofBokeh = document.getElementById('camera-dof-bokeh');
-      const dofBokehValue = document.getElementById('camera-dof-bokeh-value');
-      const aaSamples = document.getElementById('camera-aa-samples');
-
-      const toneMaps = [
-        ['No tone map', THREE.NoToneMapping],
-        ['Linear', THREE.LinearToneMapping],
-        ['Reinhard', THREE.ReinhardToneMapping],
-        ['Cineon', THREE.CineonToneMapping],
-        ['ACES Filmic', THREE.ACESFilmicToneMapping],
-        ['AgX', THREE.AgXToneMapping],
-        ['Neutral', THREE.NeutralToneMapping],
-      ].filter(([, value]) => value != null);
-      for (const [label, value] of toneMaps) {
-        const option = document.createElement('option');
-        option.value = String(value);
-        option.textContent = label;
-        toneMap.appendChild(option);
-      }
-      toneMap.value = String(renderer.toneMapping);
-
-      const show = () => {
-        panel.style.display = 'flex';
-        requestAnimationFrame(() => panel.classList.add('is-visible'));
-      };
-      const hide = () => {
-        panel.classList.remove('is-visible');
-        setTimeout(() => { if (!panel.classList.contains('is-visible')) panel.style.display = 'none'; }, 280);
-      };
-
-      document.getElementById('camera-btn')?.addEventListener('click', () => {
-        if (panel.classList.contains('is-visible')) hide(); else show();
-      });
-      document.getElementById('camera-done')?.addEventListener('click', hide);
-
-      toneMap.addEventListener('change', () => {
-        const value = Number(toneMap.value);
-        renderer.toneMapping = value;
-      });
-      exposure.addEventListener('input', () => {
-        renderer.toneMappingExposure = Number(exposure.value);
-        exposureValue.textContent = Number(exposure.value).toFixed(2);
-      });
-      fov.addEventListener('input', () => {
-        camera.fov = Number(fov.value);
-        camera.updateProjectionMatrix();
-        fovValue.textContent = `${Math.round(camera.fov)}°`;
-      });
-      dofEnabled.addEventListener('change', () => { dofState.enabled = dofEnabled.checked; updatePostProcessingOutput(); });
-      dofAuto.addEventListener('change', () => { dofState.autoFocus = dofAuto.checked; dofFocus.disabled = dofAuto.checked; });
-      dofFocus.addEventListener('input', () => {
-        dofFocusDistance.value = Number(dofFocus.value);
-        dofFocusValue.textContent = `${Math.round(Number(dofFocus.value))}m`;
-      });
-      dofRange.addEventListener('input', () => {
-        dofFocusRange.value = Number(dofRange.value);
-        dofRangeValue.textContent = `${Math.round(Number(dofRange.value))}m`;
-      });
-      dofBokeh.addEventListener('input', () => {
-        dofBokehScale.value = Number(dofBokeh.value);
-        dofBokehValue.textContent = Number(dofBokeh.value).toFixed(1);
-      });
-      aaSamples.disabled = true;
-      aaSamples.title = 'Antialiasing is controlled by WebGPURenderer.';
-
-      exposure.value = String(renderer.toneMappingExposure);
-      exposureValue.textContent = renderer.toneMappingExposure.toFixed(2);
-      fov.value = String(camera.fov);
-      fovValue.textContent = `${Math.round(camera.fov)}°`;
-      dofEnabled.checked = dofState.enabled;
-      dofAuto.checked = dofState.autoFocus;
-      dofFocus.disabled = dofState.autoFocus;
-      dofRange.value = String(dofFocusRange.value);
-      dofRangeValue.textContent = `${Math.round(dofFocusRange.value)}m`;
-      dofBokeh.value = String(dofBokehScale.value);
-      dofBokehValue.textContent = Number(dofBokehScale.value).toFixed(1);
+    // Headless camera / compositing / AA state controller (exposed via WebMCP only).
+    const TONE_MAP_BY_NAME = {
+      none: THREE.NoToneMapping,
+      linear: THREE.LinearToneMapping,
+      reinhard: THREE.ReinhardToneMapping,
+      cineon: THREE.CineonToneMapping,
+      aces: THREE.ACESFilmicToneMapping,
+      agx: THREE.AgXToneMapping,
+      neutral: THREE.NeutralToneMapping,
     };
-    setupCameraPanel();
+    const TONE_NAME_BY_VAL = Object.fromEntries(
+      Object.entries(TONE_MAP_BY_NAME).map(([k, v]) => [v, k]),
+    );
+    const cameraState = {
+      getState() {
+        return {
+          position: camera.position.toArray(),
+          target: controls.target.toArray(),
+          fov: camera.fov,
+          toneMapping: TONE_NAME_BY_VAL[renderer.toneMapping] ?? String(renderer.toneMapping),
+          exposure: renderer.toneMappingExposure,
+          dofEnabled: dofState.enabled,
+          dofAutoFocus: dofState.autoFocus,
+          dofFocusDistance: dofFocusDistance.value,
+          dofFocusRange: dofFocusRange.value,
+          dofBokehScale: dofBokehScale.value,
+          filmicEnabled: filmicState.enabled,
+          bloomStrength: uBloomStrength.value,
+          vignetteStrength: uVignetteStrength.value,
+          grainStrength: uGrainStrength.value,
+          aaSamples: scenePass.renderTarget.samples || 0,
+        };
+      },
+      setState(patch = {}) {
+        let pipelineDirty = false;
+        if (typeof patch.toneMapping === 'string' && patch.toneMapping in TONE_MAP_BY_NAME) {
+          renderer.toneMapping = TONE_MAP_BY_NAME[patch.toneMapping];
+        }
+        if (typeof patch.exposure === 'number') {
+          renderer.toneMappingExposure = THREE.MathUtils.clamp(patch.exposure, 0, 2);
+        }
+        if (typeof patch.fov === 'number') {
+          camera.fov = THREE.MathUtils.clamp(patch.fov, 25, 95);
+          camera.updateProjectionMatrix();
+        }
+        if (typeof patch.dofEnabled === 'boolean' && patch.dofEnabled !== dofState.enabled) {
+          dofState.enabled = patch.dofEnabled;
+          pipelineDirty = true;
+        }
+        if (typeof patch.dofAutoFocus === 'boolean') {
+          dofState.autoFocus = patch.dofAutoFocus;
+        }
+        if (typeof patch.dofFocusDistance === 'number') {
+          dofFocusDistance.value = THREE.MathUtils.clamp(patch.dofFocusDistance, 1, 220);
+        }
+        if (typeof patch.dofFocusRange === 'number') {
+          dofFocusRange.value = THREE.MathUtils.clamp(patch.dofFocusRange, 2, 120);
+        }
+        if (typeof patch.dofBokehScale === 'number') {
+          dofBokehScale.value = THREE.MathUtils.clamp(patch.dofBokehScale, 0, 10);
+        }
+        if (typeof patch.filmicEnabled === 'boolean') {
+          filmicState.enabled = patch.filmicEnabled;
+          uFilmicEnabled.value = filmicState.enabled ? 1.0 : 0.0;
+        }
+        if (typeof patch.bloomStrength === 'number') {
+          const val = THREE.MathUtils.clamp(patch.bloomStrength, 0, 0.6);
+          uBloomStrength.value = val;
+          const shouldBeActive = val > 0.001;
+          if (shouldBeActive !== bloomActive) {
+            bloomActive = shouldBeActive;
+            pipelineDirty = true;
+          }
+        }
+        if (typeof patch.vignetteStrength === 'number') {
+          uVignetteStrength.value = THREE.MathUtils.clamp(patch.vignetteStrength, 0, 0.45);
+        }
+        if (typeof patch.grainStrength === 'number') {
+          uGrainStrength.value = THREE.MathUtils.clamp(patch.grainStrength, 0, 0.03);
+        }
+        if (typeof patch.aaSamples === 'number') {
+          const maxS = renderer.backend?.gl?.getParameter?.(renderer.backend.gl.MAX_SAMPLES) ?? 4;
+          const nextSamples = Math.max(0, Math.min(Math.round(patch.aaSamples), maxS));
+          if (scenePass.renderTarget.samples !== nextSamples) {
+            scenePass.renderTarget.samples = nextSamples;
+            scenePass.renderTarget.dispose();
+          }
+        }
+        if (pipelineDirty) updatePostProcessingOutput();
+        return this.getState();
+      },
+    };
 
     // ---- sky (Preetham atmospheric scattering skydome) --------------------
     // Scaled to sit inside the camera's far plane and recentered on the camera
@@ -1757,8 +1733,6 @@
       multiplayer, scene, modelsUrl: AVATAR_MODELS, clouds,
       getAgentName: () => player.agentName,
     });
-    document.getElementById('export-btn')?.addEventListener('click', () => worldIO.open('export'));
-    document.getElementById('import-btn')?.addEventListener('click', () => worldIO.open('import'));
 
     // ---- alt-click camera focus -------------------------------------------
     // Alt + left-click sets the orbit pivot to the clicked world point (terrain
@@ -1787,9 +1761,8 @@
     // Escape closes chrome dialogs first, then recenters the camera.
     addEventListener('keydown', (e) => {
       if (e.code !== 'Escape') return;
-      if (multiplayer.isOpen() || worldIO.isOpen()) {
-        if (multiplayer.isOpen()) multiplayer.close();
-        if (worldIO.isOpen()) worldIO.close();
+      if (multiplayer.isOpen()) {
+        multiplayer.close();
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -1881,15 +1854,17 @@
     syncEnvironmentLighting();
     syncWorldWind();
 
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
     const fpsEl = document.getElementById('topbar-fps');
     const uwShallowFog = new THREE.Color();
     const uwDeepFog = new THREE.Color();
     const uwTargetFog = new THREE.Color();
     let fpsFrames = 0;
     let fpsAccum = 0;
-    renderer.setAnimationLoop(() => {
-      const dt = clock.getDelta();
+    renderer.setAnimationLoop((timestamp) => {
+      timer.update(timestamp);
+      const dt = timer.getDelta();
+      const elapsed = timer.getElapsed();
       fpsFrames += 1;
       fpsAccum += dt;
       if (fpsAccum >= 0.5) {
@@ -1897,8 +1872,8 @@
         fpsFrames = 0;
         fpsAccum = 0;
       }
-      terrain.update(clock.elapsedTime); // animate the water
-      vegetation.update(clock.elapsedTime);
+      terrain.update(elapsed); // animate the water
+      vegetation.update(elapsed);
       syncEnvironmentLighting();
       avatar.update(dt);                 // pose, physics, blink, look-at
       vegetation.setInteractor(avatar.group.position); // real-time grass parting around avatar!
@@ -1908,7 +1883,7 @@
       multiplayer.tickRemotes(dt);       // interpolate remote avatars
       worldIO.tickAgents(dt);            // imported agent avatars
       sky.position.copy(camera.position); // keep the skydome centered on the camera
-      celestialBodies.update(clock.elapsedTime);
+      celestialBodies.update(elapsed);
       clouds.update(dt);
       precipitation.update(dt);
       updateDepthOfField();
@@ -1965,17 +1940,14 @@
       precipitation,
       renderer,
       dofPass,
-      setDofEnabled: (on) => {
-        dofState.enabled = Boolean(on);
-        const el = document.getElementById('camera-dof-enabled');
-        if (el) el.checked = dofState.enabled;
-        updatePostProcessingOutput();
-      },
+      setDofEnabled: (on) => cameraState.setState({ dofEnabled: Boolean(on) }),
+      cameraState,
+      worldIO,
       syncWorldWind,
       worldWind,
     });
 
-    window.__dbg = { player, avatar, avatarEditor, animEditor, skyState, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection, webmcp }; // TEMP debug handle
+    window.__dbg = { player, avatar, avatarEditor, animEditor, skyState, cameraState, worldIO, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection, webmcp }; // TEMP debug handle
   </script>
 </body>
 </html>

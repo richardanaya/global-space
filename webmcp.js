@@ -181,6 +181,8 @@ export async function installMetaverseWebMCP({
   renderer,
   dofPass,
   setDofEnabled,
+  cameraState,
+  worldIO,
   syncWorldWind,
   worldWind,
 }) {
@@ -234,12 +236,23 @@ export async function installMetaverseWebMCP({
     precipitation: precipitation ? { ...precipitation.params } : null,
   });
 
+  const getCameraState = () => (cameraState?.getState ? cameraState.getState() : {
+    position: camera.position.toArray(),
+    target: controls.target.toArray(),
+    fov: camera.fov,
+    dofEnabled: Boolean(dofPass?.enabled),
+  });
+
   const registerPromise = Promise.all([
-    // --- World Registry Entity ---
+    // --- World Registry & Import/Export Entity ---
     mcp.registerEntity('world', {
       type: 'world',
-      description: 'Top-level metaverse entity directory.',
-      getState: () => ({ backend: mcp.getBackend(), entityCount: mcp.entities.size }),
+      description: 'Top-level metaverse entity directory and JSON world import/export.',
+      getState: () => ({
+        backend: mcp.getBackend(),
+        entityCount: mcp.entities.size,
+        exportable: worldIO?.listExportableEntities?.() ?? null,
+      }),
       tools: [
         {
           name: 'world_list_entities',
@@ -250,6 +263,51 @@ export async function installMetaverseWebMCP({
               backend: mcp.getBackend(),
               entities: mcp.listEntities(),
             });
+          },
+        },
+        {
+          name: 'world_export',
+          description: 'Export world entities (terrain, atmosphere, objects, avatars) as metaverse-world JSON, optionally triggering a browser download.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Export name / filename stem (default "world-export").' },
+              entities: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Optional subset of entity keys to export: "terrain", "atmosphere", "objects", "avatars", or "avatar:<name>". Omit to export all.',
+              },
+              download: { type: 'boolean', description: 'If true, also trigger a browser .json download.' },
+            },
+          },
+          async execute({ name = 'world-export', entities = null, download = false } = {}) {
+            if (!worldIO) return mcpResult({ error: 'worldIO unavailable' });
+            const data = await worldIO.exportWorld(name, entities);
+            if (download) worldIO.downloadJson(data, name);
+            return mcpResult(data);
+          },
+        },
+        {
+          name: 'world_import',
+          description: 'Import a metaverse-world JSON object (or JSON string) into the live world, optionally selecting a subset of entities.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              data: {
+                description: 'Parsed metaverse-world JSON object or raw JSON string.',
+              },
+              entities: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Optional subset of entity keys to import: "terrain", "atmosphere", "objects", "avatars", or "avatar:<name>". Omit to import all present.',
+              },
+            },
+            required: ['data'],
+          },
+          async execute({ data, entities = null } = {}) {
+            if (!worldIO) return mcpResult({ error: 'worldIO unavailable' });
+            const summary = await worldIO.importWorldData(data, entities);
+            return mcpResult(summary);
           },
         },
       ],
@@ -662,20 +720,15 @@ export async function installMetaverseWebMCP({
       ],
     }),
 
-    // --- Camera Entity ---
+    // --- Camera, Color, DOF, Filmic Compositing & AA Entity ---
     mcp.registerEntity('camera', {
       type: 'camera',
-      description: 'World observer camera and depth-of-field control.',
-      getState: () => ({
-        position: camera.position.toArray(),
-        target: controls.target.toArray(),
-        fov: camera.fov,
-        dofEnabled: Boolean(dofPass?.enabled),
-      }),
+      description: 'Observer camera, tone mapping, exposure, FOV, depth of field, filmic compositing (bloom, vignette, grain), and MSAA.',
+      getState: getCameraState,
       tools: [
         {
           name: 'camera_look_at',
-          description: 'Position the camera at [x, y, z] focused on target [x, y, z], optionally toggling depth of field.',
+          description: 'Position the camera at [x, y, z] focused on target [x, y, z], optionally setting FOV or depth of field.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -691,20 +744,52 @@ export async function installMetaverseWebMCP({
             player?.setFocusPoint?.(tgt);
             camera.position.set(position[0], position[1], position[2]);
             controls.target.copy(tgt);
-            if (typeof fov === 'number') {
-              camera.fov = THREE.MathUtils.clamp(fov, 25, 95);
-              camera.updateProjectionMatrix();
-            }
-            if (typeof dofEnabled === 'boolean') {
-              setDofEnabled?.(dofEnabled);
+            if (cameraState?.setState) {
+              const patch = {};
+              if (typeof fov === 'number') patch.fov = fov;
+              if (typeof dofEnabled === 'boolean') patch.dofEnabled = dofEnabled;
+              if (Object.keys(patch).length) cameraState.setState(patch);
+            } else {
+              if (typeof fov === 'number') {
+                camera.fov = THREE.MathUtils.clamp(fov, 25, 95);
+                camera.updateProjectionMatrix();
+              }
+              if (typeof dofEnabled === 'boolean') setDofEnabled?.(dofEnabled);
             }
             controls.update();
-            return mcpResult({
-              position: camera.position.toArray(),
-              target: controls.target.toArray(),
-              fov: camera.fov,
-              dofEnabled: Boolean(dofPass?.enabled),
-            });
+            return mcpResult(getCameraState());
+          },
+        },
+        {
+          name: 'camera_set_state',
+          description: 'Configure camera tone mapping, exposure, FOV, depth of field, filmic compositing (grade, HDR bloom, vignette, film grain), MSAA samples, or recenter behind the avatar.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              toneMapping: { type: 'string', enum: ['none', 'linear', 'reinhard', 'cineon', 'aces', 'agx', 'neutral'] },
+              exposure: { type: 'number', minimum: 0, maximum: 2 },
+              fov: { type: 'number', minimum: 25, maximum: 95 },
+              dofEnabled: { type: 'boolean' },
+              dofAutoFocus: { type: 'boolean' },
+              dofFocusDistance: { type: 'number', minimum: 1, maximum: 220 },
+              dofFocusRange: { type: 'number', minimum: 2, maximum: 120 },
+              dofBokehScale: { type: 'number', minimum: 0, maximum: 10 },
+              filmicEnabled: { type: 'boolean' },
+              bloomStrength: { type: 'number', minimum: 0, maximum: 0.6 },
+              vignetteStrength: { type: 'number', minimum: 0, maximum: 0.45 },
+              grainStrength: { type: 'number', minimum: 0, maximum: 0.03 },
+              aaSamples: { type: 'integer', enum: [0, 2, 4, 8] },
+              recenter: { type: 'boolean', description: 'If true, clears camera focus and recenters behind the player avatar.' },
+            },
+          },
+          async execute(args = {}) {
+            if (args.recenter) {
+              if (!player?.clearFocus?.()) player?.recenterBehind?.();
+            }
+            if (cameraState?.setState) {
+              cameraState.setState(args);
+            }
+            return mcpResult(getCameraState());
           },
         },
       ],

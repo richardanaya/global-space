@@ -115,8 +115,8 @@ function appendArchingBlade(mb, {
     // Smooth botanical arch: leans gently from base and curves gracefully toward tip
     const forward = (tilt * t + bend * t * t) * height;
     const y = oy + rootSink * (1 - t) + height * (t - 0.16 * bend * t * t * t);
-    // Natural tapering profile: slightly fuller in lower third, pointed tip
-    const widthProfile = isTip ? 0 : Math.pow(1 - t, 0.72) * (0.85 + 0.35 * Math.sin(t * Math.PI * 0.65));
+    // Natural tapering profile: fuller leaf body with soft anti-aliased tip (avoids 0-width needle shimmer)
+    const widthProfile = isTip ? 0 : Math.pow(1 - t * 0.88, 0.62) * (0.90 + 0.30 * Math.sin(t * Math.PI * 0.65));
     const halfW = baseWidth * 0.5 * widthProfile;
 
     // Tangent along blade to compute natural upward-biased botanical normal
@@ -417,43 +417,31 @@ export function buildFlowerClusterGeometry({
     const bx = ox + Math.cos(ang) * tipDist;
     const by = h * (1 - 0.16 * bend);
     const bz = oz + Math.sin(ang) * tipDist;
-    const headR = 0.036 + rng() * 0.018;
+    const headR = 0.048 + rng() * 0.016;
 
-    // Center golden stamen dome (tintMask = 0 so flowers keep vibrant pure hues!)
-    const cIdx = mb.addVertex(bx, by + headR * 0.22, bz, 0, 1, 0, centerRGB[0], centerRGB[1], centerRGB[2], 0.98, 1.0, 0.7, 0.0);
+    // Center golden stamen dome (tintMask = 0 so flowers keep vibrant pure hues up close!)
+    const cIdx = mb.addVertex(bx, by + headR * 0.18, bz, 0, 1, 0, centerRGB[0], centerRGB[1], centerRGB[2], 0.98, 0.25, 0.45, 0.0);
 
-    // 5 cupped 3D petals radiating around the golden center
-    const petals = 5;
+    // Continuous solid 6-lobed cupped 3D blossom bowl (zero spiky hairline V-gaps
+    // between petals -> lush painterly wildflowers up close, zero 1-pixel tip sparkles!)
+    const lobes = 6;
     const rotOff = rng() * Math.PI * 2;
-    for (let p = 0; p < petals; p += 1) {
-      const a0 = rotOff + (p / petals) * Math.PI * 2;
-      const aMid = a0 + (Math.PI / petals);
-      const a1 = rotOff + ((p + 1) / petals) * Math.PI * 2;
-
-      const innerR = headR * 0.34;
-      const outerR = headR * 1.15;
-      const cupLift = headR * 0.26;
-
-      const i0 = mb.addVertex(
-        bx + Math.cos(a0) * innerR, by + headR * 0.08, bz + Math.sin(a0) * innerR,
-        Math.cos(a0) * 0.2, 0.96, Math.sin(a0) * 0.2,
-        petalBaseRGB[0], petalBaseRGB[1], petalBaseRGB[2],
-        0.95, 1.0, 0.92, 0.0,
-      );
-      const i1 = mb.addVertex(
-        bx + Math.cos(a1) * innerR, by + headR * 0.08, bz + Math.sin(a1) * innerR,
-        Math.cos(a1) * 0.2, 0.96, Math.sin(a1) * 0.2,
-        petalBaseRGB[0], petalBaseRGB[1], petalBaseRGB[2],
-        0.95, 1.0, 0.92, 0.0,
-      );
-      const tipP = mb.addVertex(
-        bx + Math.cos(aMid) * outerR, by + cupLift, bz + Math.sin(aMid) * outerR,
-        Math.cos(aMid) * 0.35, 0.92, Math.sin(aMid) * 0.35,
-        petalRGB[0], petalRGB[1], petalRGB[2],
-        1.0, 1.0, 0.95, 0.0,
-      );
-      mb.addTri(cIdx, i0, i1);
-      mb.addTri(i0, tipP, i1);
+    const rimVerts = [];
+    for (let p = 0; p < lobes * 2; p += 1) {
+      const a = rotOff + (p / (lobes * 2)) * Math.PI * 2;
+      const isLobe = p % 2 === 0;
+      const r = headR * (isLobe ? 1.15 : 0.78);
+      const lift = headR * (isLobe ? 0.26 : 0.14);
+      const col = isLobe ? petalRGB : petalBaseRGB;
+      rimVerts.push(mb.addVertex(
+        bx + Math.cos(a) * r, by + lift, bz + Math.sin(a) * r,
+        Math.cos(a) * 0.22, 0.96, Math.sin(a) * 0.22,
+        col[0], col[1], col[2],
+        isLobe ? 1.0 : 0.95, 0.28, 0.55, 0.0,
+      ));
+    }
+    for (let p = 0; p < rimVerts.length; p += 1) {
+      mb.addTri(cIdx, rimVerts[p], rimVerts[(p + 1) % rimVerts.length]);
     }
   }
   return mb.build();
@@ -541,26 +529,54 @@ export function buildShrubGeometry({
     });
   }
 
-  // Dense multi-tiered rosette of ~44 overlapping arched 3D leafy sprigs radiating
-  // from inner shadowed stems to sunlit outer crown — crisp botanical silhouette,
-  // ZERO smooth low-poly boulder look!
-  const sprigCount = Math.max(36, puffs * 5);
+  // Soft leafy inner core (spherical canopy normals) prevents hollow see-through
+  // moire / sub-pixel flicker at midrange distances while anchoring the shrub volume.
+  const canopyCenter = [0, height * 0.48, 0];
+  const coreNodes = [
+    [0, height * 0.44, 0, 0.54, 0.36],
+    [0.34, height * 0.34, 0.16, 0.42, 0.30],
+    [-0.32, height * 0.36, 0.22, 0.40, 0.28],
+    [0.06, height * 0.34, -0.34, 0.42, 0.30],
+    [0.0, height * 0.60, 0.02, 0.38, 0.26],
+  ];
+  coreNodes.forEach(([nx, cy, nz, rMul, hMul], idx) => {
+    appendCanopyPuff(mb, {
+      cx: nx * radius,
+      cy,
+      cz: nz * radius,
+      rx: radius * rMul,
+      ry: height * hMul,
+      rz: radius * rMul,
+      canopyCenter,
+      baseHeight: height * 0.05,
+      totalHeight: height * 0.92,
+      leafColor: leafRGB,
+      shadowColor: shadRGB,
+      sss: 0.62,
+      tintMask: 1.0,
+      seed: seed + 17 + idx * 19,
+    });
+  });
+
+  // Broad, well-spaced outer 3D leaf sprays break up the silhouette organically
+  // without 45 overlapping thin slivers causing sub-pixel shimmering at distance!
+  const sprigCount = Math.max(16, Math.round(puffs * 2.1));
   for (let i = 0; i < sprigCount; i += 1) {
     // Golden-angle phyllotaxis distributes leaves evenly without geometric symmetry
-    const yaw = i * 2.39996 + (rng() - 0.5) * 0.35;
+    const yaw = i * 2.39996 + (rng() - 0.5) * 0.30;
     const tier = i / sprigCount; // 0 = lower outer skirt -> 1 = sunlit upper crown
-    const radFrac = (1.0 - tier * 0.72) * (0.20 + rng() * 0.58);
+    const radFrac = (0.95 - tier * 0.52) * (0.48 + rng() * 0.34);
     const ox = Math.cos(yaw) * radius * radFrac;
     const oz = Math.sin(yaw) * radius * radFrac;
-    const oy = height * (0.06 + tier * 0.56 + (rng() - 0.5) * 0.08);
+    const oy = height * (0.14 + tier * 0.52 + (rng() - 0.5) * 0.06);
 
-    const sprigH = height * (0.34 + (1.0 - tier * 0.35) * 0.26) * (0.82 + rng() * 0.34);
-    const sprigW = 0.125 + rng() * 0.055;
-    const tilt = 0.35 + (1.0 - tier) * 0.75 + (rng() - 0.5) * 0.25;
-    const bend = 0.45 + (1.0 - tier) * 0.65 + rng() * 0.25;
+    const sprigH = height * (0.30 + (1.0 - tier * 0.30) * 0.22) * (0.86 + rng() * 0.28);
+    const sprigW = 0.18 + rng() * 0.065;
+    const tilt = 0.45 + (1.0 - tier) * 0.65 + (rng() - 0.5) * 0.20;
+    const bend = 0.42 + (1.0 - tier) * 0.55 + rng() * 0.20;
 
-    const shade = Math.max(0, Math.min(1, 0.25 + tier * 0.55 + rng() * 0.20));
-    const rCol = lerpRGB(shadRGB, leafRGB, shade * 0.6);
+    const shade = Math.max(0, Math.min(1, 0.32 + tier * 0.50 + rng() * 0.18));
+    const rCol = lerpRGB(shadRGB, leafRGB, shade * 0.72);
     const tCol = lerpRGB(leafRGB, tipRGB, shade);
 
     appendArchingBlade(mb, {
@@ -573,21 +589,21 @@ export function buildShrubGeometry({
       segments: 2,
       rootColor: rCol,
       tipColor: tCol,
-      sss: 0.78,
+      sss: 0.72,
       tintMask: 1.0,
       rootSink: 0,
     });
 
     // Optional bright crimson 3D berry gems nestled among outer leafy sprigs
-    if (hasBerries && i % 6 === 2 && tier > 0.25) {
-      const distOut = (tilt + bend * 0.7) * sprigH * 0.72;
+    if (hasBerries && i % 3 === 1 && tier > 0.25) {
+      const distOut = (tilt + bend * 0.6) * sprigH * 0.65;
       const bx = ox + Math.cos(yaw) * distOut;
-      const by = oy + sprigH * 0.65;
+      const by = oy + sprigH * 0.62;
       const bz = oz + Math.sin(yaw) * distOut;
       appendCanopyPuff(mb, {
         cx: bx, cy: by, cz: bz,
-        rx: 0.036, ry: 0.036, rz: 0.036,
-        canopyCenter: [0, height * 0.45, 0],
+        rx: 0.042, ry: 0.042, rz: 0.042,
+        canopyCenter,
         baseHeight: 0,
         totalHeight: height,
         leafColor: berryRGB,
@@ -815,19 +831,19 @@ export function getBotanicalGeometry(kindName) {
   switch (kindName) {
     case 'grass':
       geo = buildGrassClumpGeometry({
-        blades: 6, height: 0.28, spread: 0.22, bladeWidth: 0.040, bend: 0.50,
+        blades: 5, height: 0.28, spread: 0.22, bladeWidth: 0.056, bend: 0.48,
         rootColor: 0x3b5e25, tipColor: 0x7eb340, seed: 101,
       });
       break;
     case 'meadowGrass':
       geo = buildGrassClumpGeometry({
-        blades: 6, height: 0.35, spread: 0.24, bladeWidth: 0.042, bend: 0.56,
+        blades: 5, height: 0.35, spread: 0.24, bladeWidth: 0.058, bend: 0.54,
         rootColor: 0x406327, tipColor: 0x88bc46, seed: 107,
       });
       break;
     case 'dryGrass':
       geo = buildGrassClumpGeometry({
-        blades: 5, height: 0.40, spread: 0.22, bladeWidth: 0.036, bend: 0.65,
+        blades: 4, height: 0.40, spread: 0.22, bladeWidth: 0.052, bend: 0.60,
         rootColor: 0x766738, tipColor: 0xcab46c, seed: 113,
       });
       break;
@@ -840,19 +856,19 @@ export function getBotanicalGeometry(kindName) {
     case 'flower':
       geo = buildFlowerClusterGeometry({
         stems: 3, height: 0.28, spread: 0.16,
-        petalColor: 0xf2cf58, centerColor: 0xd87e1e, stemRoot: 0x385a24, stemTip: 0x72a63e, seed: 202,
+        petalColor: 0xdcb848, centerColor: 0xc26e18, stemRoot: 0x385a24, stemTip: 0x72a63e, seed: 202,
       });
       break;
     case 'whiteFlower':
       geo = buildFlowerClusterGeometry({
         stems: 3, height: 0.26, spread: 0.16,
-        petalColor: 0xeaece8, centerColor: 0xe4b032, stemRoot: 0x385a24, stemTip: 0x72a63e, seed: 211,
+        petalColor: 0xbec4b6, centerColor: 0xd09a28, stemRoot: 0x385a24, stemTip: 0x72a63e, seed: 211,
       });
       break;
     case 'purpleFlower':
       geo = buildFlowerClusterGeometry({
         stems: 3, height: 0.29, spread: 0.15,
-        petalColor: 0xa488e8, centerColor: 0xe8c652, stemRoot: 0x365624, stemTip: 0x6fa03e, seed: 223,
+        petalColor: 0x9078ce, centerColor: 0xd0ae42, stemRoot: 0x365624, stemTip: 0x6fa03e, seed: 223,
       });
       break;
     case 'bush':

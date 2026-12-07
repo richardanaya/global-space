@@ -1,28 +1,19 @@
-// WorldIO — import / export high-level world entities as JSON.
-//
-// Entities: terrain, avatar, atmosphere, objects (blocks).
-// Export: pick entities + filename → download .json
-// Import: drop or pick a file → checkbox entities present → merge into world
+// WorldIO — headless JSON import / export engine for high-level world entities
+// (terrain, atmosphere, objects/blocks, and avatars), exposed via WebMCP.
 
 import { Avatar, initGltfAnim, getGltfClip, PBR_CHANNELS } from 'metaverse-avatar';
 import { TERRAIN_TEXTURE_LAYERS } from 'metaverse-terrain';
 import { avatarEntityKey, parseAvatarEntityKey } from './agentName.js';
-import { showPanel, hidePanel } from './panelFade.js';
 
 const FORMAT = 'metaverse-world';
 // v1: blocks stored in world (Y-up) coordinates.
 // v2: blocks stored in the Z-up authoring frame (z = height). v1 files are
-//      auto-converted on import via BlockSummoner.importState({ worldToZUp }).
+//     auto-converted on import via BlockSummoner.importState({ worldToZUp }).
 const VERSION = 2;
 const LOCO_GLB = new URL('./packages/avatar/anims/UAL1_Standard.glb', import.meta.url).href;
 const LOCO_STAND = 'Idle_Loop';
 
 const STATIC_ENTITY_KEYS = ['terrain', 'atmosphere', 'objects'];
-const STATIC_ENTITY_LABELS = {
-  terrain: 'Terrain',
-  atmosphere: 'Atmosphere',
-  objects: 'Objects',
-};
 
 // ---- binary helpers -----------------------------------------------------
 
@@ -73,7 +64,7 @@ function isWorldFile(data) {
   return data && data.format === FORMAT && typeof data.entities === 'object';
 }
 
-// ---- WorldIO ------------------------------------------------------------
+// ---- WorldIO (headless) -------------------------------------------------
 
 export class WorldIO {
   constructor({
@@ -93,22 +84,21 @@ export class WorldIO {
     this.getAgentName = getAgentName ?? (() => player.agentName || 'avatar');
     this.clouds = clouds;
 
-    this._open = false;
-    this._parsed = null;
-    this._importedAgents = new Map(); // name -> { avatar }
+    this._importedAgents = new Map(); // name -> { avatar, name }
     this._clipsReady = false;
     this._standClip = null;
-    this._buildPanel();
   }
 
-  open(mode = 'import') {
-    this._open = true;
-    showPanel(this.panel);
-    this._setMode(mode);
-    if (mode === 'export') this._refreshExportChecks();
+  listExportableEntities() {
+    return {
+      static: [...STATIC_ENTITY_KEYS],
+      agents: this._listAgentsForExport().map((a) => ({
+        key: avatarEntityKey(a.name),
+        name: a.name,
+        isLocal: !!a.isLocal,
+      })),
+    };
   }
-  close() { this._open = false; hidePanel(this.panel); }
-  isOpen() { return this._open; }
 
   // ---- export -----------------------------------------------------------
 
@@ -212,11 +202,6 @@ export class WorldIO {
     return {};
   }
 
-  _entityCount(data) {
-    const avatars = this._avatarsFromFile(data);
-    return STATIC_ENTITY_KEYS.filter((k) => data.entities[k]).length + Object.keys(avatars).length;
-  }
-
   _exportAtmosphere() {
     const s = this.skyEditor;
     const u = s.u;
@@ -239,16 +224,24 @@ export class WorldIO {
     return { blocks: this.blocks.exportState() };
   }
 
-  async exportWorld(name, keys) {
-    const entities = {};
-    if (keys.includes('terrain')) entities.terrain = await this._exportTerrain();
-    if (keys.includes('atmosphere')) entities.atmosphere = this._exportAtmosphere();
-    if (keys.includes('objects')) entities.objects = this._exportObjects();
+  async exportWorld(name = 'world-export', keys = null) {
+    const roster = this._listAgentsForExport();
+    const resolvedKeys = Array.isArray(keys) && keys.length
+      ? keys
+      : [...STATIC_ENTITY_KEYS, ...roster.map((a) => avatarEntityKey(a.name))];
 
-    const avatarNames = keys.map(parseAvatarEntityKey).filter(Boolean);
+    const entities = {};
+    if (resolvedKeys.includes('terrain')) entities.terrain = await this._exportTerrain();
+    if (resolvedKeys.includes('atmosphere')) entities.atmosphere = this._exportAtmosphere();
+    if (resolvedKeys.includes('objects')) entities.objects = this._exportObjects();
+
+    const includeAllAvatars = resolvedKeys.includes('avatars') || resolvedKeys.includes('avatar');
+    const avatarNames = includeAllAvatars
+      ? roster.map((a) => a.name)
+      : resolvedKeys.map(parseAvatarEntityKey).filter(Boolean);
+
     if (avatarNames.length) {
       entities.avatars = {};
-      const roster = this._listAgentsForExport();
       for (const agentName of avatarNames) {
         const agent = roster.find((a) => a.name === agentName);
         if (!agent) continue;
@@ -360,10 +353,10 @@ export class WorldIO {
   async _applyAvatarData(avatar, data, { syncPlayer = false } = {}) {
     if (data.shape && Object.keys(data.shape).length) {
       avatar.applyShape(data.shape);
-      if (syncPlayer && avatar === this.avatar) {
+      if (syncPlayer && avatar === this.avatar && this.avatarEditor) {
         this.avatarEditor.sliderState = { ...data.shape };
         for (const [id, val] of Object.entries(data.shape)) {
-          const ref = this.avatarEditor._inputs.get(id);
+          const ref = this.avatarEditor._inputs?.get(id);
           if (ref) {
             ref.input.value = Math.round(val * 100);
             ref.val.textContent = ref.input.value;
@@ -439,269 +432,51 @@ export class WorldIO {
     }
   }
 
-  async importWorld(keys) {
-    if (!this._parsed) throw new Error('No file loaded');
-    const { entities } = this._parsed;
-    const avatars = this._avatarsFromFile(this._parsed);
+  async importWorldData(rawData, keys = null) {
+    const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+    if (!isWorldFile(parsed)) throw new Error('Invalid metaverse-world JSON payload');
+
+    const { entities } = parsed;
+    const avatars = this._avatarsFromFile(parsed);
     const localName = this.getAgentName();
 
-    if (keys.includes('terrain') && entities.terrain) await this._importTerrain(entities.terrain);
-    if (keys.includes('atmosphere') && entities.atmosphere) this._importAtmosphere(entities.atmosphere);
-    if (keys.includes('objects') && entities.objects) this._importObjects(entities.objects, this._parsed.version ?? 1);
+    const defaultKeys = [
+      ...STATIC_ENTITY_KEYS.filter((k) => entities[k]),
+      ...Object.keys(avatars).map((n) => avatarEntityKey(n)),
+    ];
+    const resolvedKeys = Array.isArray(keys) && keys.length ? keys : defaultKeys;
+    const imported = [];
 
-    for (const key of keys) {
-      const agentName = parseAvatarEntityKey(key);
-      if (!agentName) continue;
+    if (resolvedKeys.includes('terrain') && entities.terrain) {
+      await this._importTerrain(entities.terrain);
+      imported.push('terrain');
+    }
+    if (resolvedKeys.includes('atmosphere') && entities.atmosphere) {
+      this._importAtmosphere(entities.atmosphere);
+      imported.push('atmosphere');
+    }
+    if (resolvedKeys.includes('objects') && entities.objects) {
+      this._importObjects(entities.objects, parsed.version ?? 1);
+      imported.push('objects');
+    }
+
+    const importAllAvatars = resolvedKeys.includes('avatars') || resolvedKeys.includes('avatar');
+    const targetAvatarNames = importAllAvatars
+      ? Object.keys(avatars)
+      : resolvedKeys.map(parseAvatarEntityKey).filter(Boolean);
+
+    for (const agentName of targetAvatarNames) {
       const data = avatars[agentName];
       if (!data) continue;
       if (agentName === localName) await this._importAvatar(data);
       else await this._spawnImportedAgent(agentName, data);
-    }
-  }
-
-  _loadFile(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          resolve(JSON.parse(reader.result));
-        } catch {
-          reject(new Error('Invalid JSON file'));
-        }
-      };
-      reader.onerror = () => reject(new Error('Could not read file'));
-      reader.readAsText(file);
-    });
-  }
-
-  async _handleFile(file) {
-    const data = await this._loadFile(file);
-    if (!isWorldFile(data)) throw new Error('Not a metaverse world file');
-
-    this._parsed = data;
-    this._fileNameEl.textContent = file.name;
-    const count = this._entityCount(data);
-    this._fileMetaEl.textContent = `${data.name || 'untitled'} · ${count} entit${count === 1 ? 'y' : 'ies'}`;
-
-    this._importChecks.innerHTML = '';
-    for (const key of STATIC_ENTITY_KEYS) {
-      if (!data.entities[key]) continue;
-      this._importChecks.appendChild(this._makeCheckbox(key, STATIC_ENTITY_LABELS[key], true));
-    }
-    for (const [agentName, agentData] of Object.entries(this._avatarsFromFile(data))) {
-      const label = agentData.name || agentName;
-      this._importChecks.appendChild(this._makeCheckbox(avatarEntityKey(agentName), label, true));
+      imported.push(avatarEntityKey(agentName));
     }
 
-    if (!this._importChecks.children.length) {
-      throw new Error('File contains no importable entities');
-    }
-
-    this._importPane.style.display = 'flex';
-    this._dropZone.classList.add('loaded');
-    this._doImport.disabled = false;
-    this._setStatus('Select entities to import');
-  }
-
-  // ---- UI ---------------------------------------------------------------
-
-  _setStatus(msg) {
-    if (this._statusEl) this._statusEl.textContent = msg;
-  }
-
-  _makeCheckbox(id, label, checked = true) {
-    const row = document.createElement('label');
-    row.className = 'io-check';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.value = id;
-    input.checked = checked;
-    const span = document.createElement('span');
-    span.textContent = label;
-    row.append(input, span);
-    return row;
-  }
-
-  _checkedKeys(container) {
-    return [...container.querySelectorAll('input[type=checkbox]:checked')].map((el) => el.value);
-  }
-
-  _refreshExportChecks() {
-    this._exportChecks.innerHTML = '';
-    for (const key of STATIC_ENTITY_KEYS) {
-      this._exportChecks.appendChild(this._makeCheckbox(key, STATIC_ENTITY_LABELS[key], true));
-    }
-    const agents = this._listAgentsForExport();
-    if (agents.length) {
-      const head = document.createElement('div');
-      head.className = 'io-section-label';
-      head.textContent = 'Agents';
-      this._exportChecks.appendChild(head);
-    }
-    for (const agent of agents) {
-      this._exportChecks.appendChild(
-        this._makeCheckbox(avatarEntityKey(agent.name), agent.name, true),
-      );
-    }
-  }
-
-  _buildPanel() {
-    this.panel = document.createElement('div');
-    this.panel.className = 'connect-panel io-panel';
-    this.panel.style.display = 'none';
-
-    const title = document.createElement('div');
-    title.className = 'connect-panel-title';
-    title.textContent = 'World I/O';
-    this.panel.appendChild(title);
-
-    const modes = document.createElement('div');
-    modes.className = 'connect-modes seg';
-    const importBtn = document.createElement('button');
-    importBtn.textContent = 'Import';
-    const exportBtn = document.createElement('button');
-    exportBtn.textContent = 'Export';
-    modes.append(importBtn, exportBtn);
-    this.panel.appendChild(modes);
-
-    // Export pane
-    this._exportPane = document.createElement('div');
-    this._exportPane.className = 'connect-pane';
-
-    const nameField = document.createElement('label');
-    nameField.className = 'connect-field io-name-field';
-    const nameCap = document.createElement('span');
-    nameCap.textContent = 'Export filename';
-    this._nameInput = document.createElement('input');
-    this._nameInput.type = 'text';
-    this._nameInput.placeholder = 'my-world';
-    this._nameInput.spellcheck = false;
-    nameField.append(nameCap, this._nameInput);
-
-    const exportHint = document.createElement('div');
-    exportHint.className = 'connect-hint';
-    exportHint.textContent = 'Choose which entities to include in the download.';
-
-    this._exportChecks = document.createElement('div');
-    this._exportChecks.className = 'io-checks';
-
-    const doExport = document.createElement('button');
-    doExport.textContent = 'Download JSON';
-    doExport.className = 'connect-primary';
-
-    this._exportPane.append(nameField, exportHint, this._exportChecks, doExport);
-
-    // Import pane
-    this._importPane = document.createElement('div');
-    this._importPane.className = 'connect-pane';
-    this._importPane.style.display = 'none';
-
-    this._dropZone = document.createElement('div');
-    this._dropZone.className = 'io-dropzone';
-    this._dropZone.innerHTML = '<b>Drop a .json file here</b><span>or click to browse</span>';
-
-    this._fileInput = document.createElement('input');
-    this._fileInput.type = 'file';
-    this._fileInput.accept = '.json,application/json';
-    this._fileInput.style.display = 'none';
-
-    this._fileNameEl = document.createElement('div');
-    this._fileNameEl.className = 'io-file-name';
-    this._fileMetaEl = document.createElement('div');
-    this._fileMetaEl.className = 'io-file-meta';
-
-    const importHint = document.createElement('div');
-    importHint.className = 'connect-hint';
-    importHint.textContent = 'Check the entities you want to merge into your current world.';
-
-    this._importChecks = document.createElement('div');
-    this._importChecks.className = 'io-checks';
-
-    this._doImport = document.createElement('button');
-    this._doImport.textContent = 'Import selected';
-    this._doImport.className = 'connect-primary';
-    this._doImport.disabled = true;
-
-    this._importPane.append(
-      this._dropZone, this._fileNameEl, this._fileMetaEl,
-      importHint, this._importChecks, this._doImport,
-    );
-
-    this._statusEl = document.createElement('div');
-    this._statusEl.className = 'connect-status';
-    this._statusEl.textContent = '';
-
-    const done = document.createElement('button');
-    done.textContent = 'Done';
-    done.className = 'connect-done';
-    done.addEventListener('click', () => this.close());
-
-    this.panel.append(this._exportPane, this._importPane, this._statusEl, done);
-    document.body.appendChild(this.panel);
-    document.body.appendChild(this._fileInput);
-
-    const setMode = (mode) => {
-      const exp = mode === 'export';
-      exportBtn.classList.toggle('active', exp);
-      importBtn.classList.toggle('active', !exp);
-      this._exportPane.style.display = exp ? 'flex' : 'none';
-      this._importPane.style.display = exp ? 'none' : 'flex';
-      this._setStatus('');
+    return {
+      name: parsed.name || 'untitled',
+      version: parsed.version ?? 1,
+      imported,
     };
-    this._setMode = setMode;
-    importBtn.addEventListener('click', () => setMode('import'));
-    exportBtn.addEventListener('click', () => { setMode('export'); this._refreshExportChecks(); });
-    setMode('import');
-
-    const runAsync = async (btn, busy, fn) => {
-      btn.disabled = true;
-      const prev = btn.textContent;
-      btn.textContent = busy;
-      try {
-        await fn();
-      } catch (err) {
-        console.error('[world-io]', err);
-        this._setStatus(err?.message || 'Operation failed');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = prev;
-      }
-    };
-
-    doExport.addEventListener('click', () => runAsync(doExport, 'Exporting…', async () => {
-      const keys = this._checkedKeys(this._exportChecks);
-      if (!keys.length) throw new Error('Select at least one entity');
-      const name = this._nameInput.value.trim() || 'world-export';
-      this._setStatus('Serializing…');
-      const data = await this.exportWorld(name, keys);
-      this.downloadJson(data, name);
-      this._setStatus(`Downloaded ${sanitizeFilename(name)}.json`);
-    }));
-
-    this._doImport.addEventListener('click', () => runAsync(this._doImport, 'Importing…', async () => {
-      const keys = this._checkedKeys(this._importChecks);
-      if (!keys.length) throw new Error('Select at least one entity');
-      this._setStatus('Applying…');
-      await this.importWorld(keys);
-      this._setStatus(`Imported ${keys.length} entit${keys.length === 1 ? 'y' : 'ies'}`);
-    }));
-
-    this._dropZone.addEventListener('click', () => this._fileInput.click());
-    this._fileInput.addEventListener('change', () => {
-      const file = this._fileInput.files?.[0];
-      if (file) runAsync(this._doImport, 'Reading…', () => this._handleFile(file));
-      this._fileInput.value = '';
-    });
-
-    for (const el of [this._dropZone, this.panel]) {
-      el.addEventListener('dragover', (e) => { e.preventDefault(); this._dropZone.classList.add('drag'); });
-      el.addEventListener('dragleave', () => this._dropZone.classList.remove('drag'));
-      el.addEventListener('drop', (e) => {
-        e.preventDefault();
-        this._dropZone.classList.remove('drag');
-        const file = e.dataTransfer?.files?.[0];
-        if (file) runAsync(this._doImport, 'Reading…', () => this._handleFile(file));
-      });
-    }
   }
 }

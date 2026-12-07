@@ -1268,7 +1268,11 @@ function createTerrainMaterial(textureLoader, options) {
 
   // --- True Triplanar Projection for Rock Cliffs (Zero UV Stretching on Raise/Lower!) ---
   const absN = abs(nGeo);
-  const triPow = vec3(pow(absN.x, 4.0), pow(absN.y, 4.0), pow(absN.z, 4.0));
+  const triPow = vec3(
+    pow(max(absN.x, float(0.0001)), 4.0),
+    pow(max(absN.y, float(0.0001)), 4.0),
+    pow(max(absN.z, float(0.0001)), 4.0),
+  );
   const triSum = max(triPow.x.add(triPow.y).add(triPow.z), 0.0001);
   const triW = triPow.div(triSum);
 
@@ -1726,7 +1730,8 @@ function createWaterMaterial(textureLoader, options) {
     const f0 = f0Root.mul(f0Root);
     const NdotV = max(dot(N, V), 0.001);
     const NdotL = max(dot(N, sunDir), 0.0);
-    const fresnel = f0.add(float(1.0).sub(f0).mul(pow(float(1.0).sub(NdotV), 5.0)));
+    const oneMinusNdotV = max(float(1.0).sub(NdotV), float(0.0001));
+    const fresnel = f0.add(float(1.0).sub(f0).mul(pow(oneMinusNdotV, 5.0)));
 
     // --- 3. Sun-Aware Atmospheric Sky & Cloud Reflection ---
     // Calibrated in linear space under ACESFilmic (exposure 0.6) to match the
