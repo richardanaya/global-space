@@ -186,6 +186,17 @@ export class PlayerController {
     this.keys = new Set();
     this.input = { forward: false, back: false, left: false, right: false, up: false, down: false, run: false };
     this.inputEnabled = true;
+
+    // Immersive VR: the WebXR runtime owns the camera pose; this mode feeds
+    // controller sticks into the same locomotion physics and suppresses the
+    // third-person chase camera.
+    this.xrActive = false;
+    this._xrWasInputEnabled = true;
+    this.xrInput = {
+      move: 0, turn: 0, run: false, jump: false, crouch: false,
+      toggleFly: false, up: false, down: false,
+    };
+    this._xrPadPrev = { toggleFly: false, crouch: false };
     this.posing = false;
     this._autopilot = null;
 
@@ -358,6 +369,36 @@ export class PlayerController {
       this.keys.clear();
       this._spaceHeld = false;
     }
+  }
+
+  setXRActive(on) {
+    on = Boolean(on);
+    if (this.xrActive === on) return;
+    this.xrActive = on;
+    this.keys.clear();
+    this._turnVel = 0;
+    this._spaceHeld = false;
+    this._ePressedAt = null;
+    this._eConsumed = false;
+    this._padPrev = null;
+    this._xrPadPrev.toggleFly = false;
+    this._xrPadPrev.crouch = false;
+    if (on) {
+      this._xrWasInputEnabled = this.inputEnabled;
+      this.setInputEnabled(false);
+      this.controls.enabled = false;
+      this._smoothTargetReady = false;
+    } else {
+      this.setInputEnabled(this._xrWasInputEnabled !== false);
+      this.controls.enabled = true;
+      this._camManualUntil = 0;
+      this._reframe = true;
+    }
+  }
+
+  // Called by the WebXR layer once per frame with normalized controller input.
+  setXRInput(patch = {}) {
+    Object.assign(this.xrInput, patch);
   }
 
   stopNavigation() {
@@ -598,7 +639,7 @@ export class PlayerController {
   }
 
   _recenterCamera() {
-    if (this.focusPoint || this._unfocusing) return;
+    if (this.xrActive || this.focusPoint || this._unfocusing) return;
     const offset = this._orbitOffset.copy(this.camera.position).sub(this.controls.target);
     const s = this._spherical.setFromVector3(offset);
     s.theta = this._behindTheta();
@@ -788,7 +829,7 @@ export class PlayerController {
   }
 
   recenterBehind() {
-    if (this.focusPoint || this._unfocusing) return;
+    if (this.xrActive || this.focusPoint || this._unfocusing) return;
     const offset = this._orbitOffset.copy(this.camera.position).sub(this.controls.target);
     const s = this._spherical.setFromVector3(offset);
     s.theta = this._behindTheta();
@@ -923,6 +964,28 @@ export class PlayerController {
       toggleCrouch: gp.toggleCrouch || mob.toggleCrouch,
       recenter: gp.recenter || mob.recenter,
     };
+    if (this.xrActive) {
+      const xr = this.xrInput;
+      const prev = this._xrPadPrev;
+      pad.active = true;
+      pad.forward = xr.move > 0.18;
+      pad.back = xr.move < -0.18;
+      pad.left = false;
+      pad.right = false;
+      pad.turn = 0;                 // view turning is handled by the XR rig
+      pad.move = Math.min(1, Math.abs(xr.move || 0));
+      pad.run = Boolean(xr.run);
+      pad.up = Boolean(xr.up);
+      pad.down = Boolean(xr.down);
+      pad.orbitX = 0;
+      pad.orbitY = 0;
+      pad.aDown = Boolean(xr.jump);
+      pad.toggleFly = Boolean(xr.toggleFly) && !prev.toggleFly;
+      pad.toggleCrouch = Boolean(xr.crouch) && !prev.crouch;
+      pad.recenter = false;
+      prev.toggleFly = Boolean(xr.toggleFly);
+      prev.crouch = Boolean(xr.crouch);
+    }
     const manualMove = this._has('KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyE', 'KeyC', 'PageUp', 'PageDown') || pad.active;
     if (manualMove && this._autopilot) {
       this._autopilot = null;
@@ -1314,9 +1377,11 @@ export class PlayerController {
     this._animSpeed = animSpeed;
     this.avatar.setSpeed(animSpeed);
 
-    this._updateDynamicFov(targetFovOffset, dt);
-    this._placeCamera(this._reframe, dt);
-    this._reframe = false;
+    if (!this.xrActive) {
+      this._updateDynamicFov(targetFovOffset, dt);
+      this._placeCamera(this._reframe, dt);
+      this._reframe = false;
+    }
   }
 
   getNetworkState() {
@@ -1331,6 +1396,58 @@ export class PlayerController {
       flying: this.flying,
       crouching: this.crouching,
     };
+  }
+
+  // Raycast against the live Rapier world (terrain, platform decks, blocks).
+  // Returns the exact hit point + surface normal, excluding the player capsule.
+  raycastSurface(ox, oy, oz, ex, ey, ez) {
+    if (!this.world || !this.collider) return null;
+    const dx = ex - ox;
+    const dy = ey - oy;
+    const dz = ez - oz;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-6) return null;
+    this._surfaceRay ??= new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
+    const ray = this._surfaceRay;
+    ray.origin.x = ox; ray.origin.y = oy; ray.origin.z = oz;
+    ray.dir.x = dx / len; ray.dir.y = dy / len; ray.dir.z = dz / len;
+    const hit = this.world.castRayAndGetNormal(
+      ray, len, true, undefined, undefined, this.collider, this.body,
+    );
+    if (!hit) return null;
+    const t = hit.timeOfImpact;
+    return {
+      x: ox + ray.dir.x * t,
+      y: oy + ray.dir.y * t,
+      z: oz + ray.dir.z * t,
+      nx: hit.normal.x,
+      ny: hit.normal.y,
+      nz: hit.normal.z,
+    };
+  }
+
+  // Instant relocation used by VR arc teleport. `groundY` is the surface the
+  // player should stand on; the capsule is lifted by its feet offset.
+  teleportTo(x, groundY, z) {
+    if (!this.body) return false;
+    const target = { x, y: groundY + this.feetOffset + 0.02, z };
+    this.body.setTranslation(target, true);
+    this.body.setNextKinematicTranslation(target);
+    this._velX = 0; this._velZ = 0; this._vy = 0;
+    this._turnVel = 0; this._sprintBlend = 0;
+    this._flyVelX = 0; this._flyVelY = 0; this._flyVelZ = 0;
+    this._airVelX = 0; this._airVelZ = 0;
+    this._coyoteTimer = 0; this._jumpBufferTimer = 0; this._landTimer = 0;
+    this._airTime = 0;
+    this._pitch = 0; this._roll = 0;
+    this.flying = false;
+    this.crouching = false;
+    this.grounded = true;
+    this._jumpForwardBoost = 0;
+    this._smoothTargetReady = false;
+    this._reframe = true;
+    this._syncAvatar();
+    return true;
   }
 
   _respawn() {

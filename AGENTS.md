@@ -12,6 +12,7 @@ global-space/
 ├── worldEditor.js         # Blender-style G/R/S modal transforms + GLB import
 ├── avatarEditor.js        # Ruth2 shape sliders + skin/PBR material editor
 ├── animEditor.js          # FK + 2-bone IK keyframe editor + BVH export
+├── xrTeleport.js          # WebXR parabolic arc teleporter (aim, landing ring, comfort fade)
 ├── webmcp.js              # W3C WebMCP tools for terrain, water, sky, clouds, celestials, vegetation & entities
 ├── multiplayer.js         # Serverless copy-paste SDP WebRTC star relay
 ├── worldIO.js             # JSON world entity import/export
@@ -79,6 +80,18 @@ Then open `http://localhost:8080/` in a WebGPU-capable browser.
 
 - **Immediate edits:** Because there is no build or bundling step, editing any file in the root or inside `packages/*` takes effect immediately on browser reload.
 - **Slow framerate tip:** If WebGPU performance is poor in Chrome, enable **"Use graphics acceleration when available"** in `chrome://settings/system` and restart Chrome.
+
+## WebXR (Immersive VR)
+
+`index.html` drives VR through WebGPURenderer's XR manager. The top-right orbital menu shows **Enter WebXR** when `navigator.xr.isSessionSupported('immersive-vr')` is true (HTTPS or `localhost` is required). A `local-floor` session is requested, the camera is parented to an XR rig that follows the player capsule, and the post-processing pipeline is bypassed while presenting so each eye gets a direct stereo render.
+
+Controls in VR:
+- **Trigger** — hold to aim the parabolic arc teleporter, release to land. The beam raycasts the live Rapier world, so terrain, the science-platform deck, and built blocks are all valid surfaces. Aim at a walkable spot (cyan ring) to teleport; water, steep walls, out-of-range, and off-map targets glow red and are rejected. A landing ripple, comfort fade, and controller haptics fire on success.
+- **Grip** — run.
+- **A/X** — jump; hold to take off into flight.
+- **Left stick** — move/turn; **right stick** — snap turn (up/down while flying).
+- **B/Y** — exit the session; **thumbstick press** — toggle flight.
+- The local avatar body, DOM HUD, and menu are hidden while presenting; remote avatars and the world stay live.
 
 ## Git History (`git subtree`)
 
