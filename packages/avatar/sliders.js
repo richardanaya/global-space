@@ -570,7 +570,7 @@ export const SEX_PRESETS = {
     shoulders: 0,
     breast_size: 0,
     pec_flatten: 0,
-    nipple: -0.5,            // default woman: nipple pulled in (slider -50)
+    nipple: -0.48,           // default woman: soft natural contour under fitted attire (slider -48)
     belly_size: 0,
     torso_muscles: 0,
     neck_length: 0,
@@ -587,6 +587,32 @@ export const SEX_PRESETS = {
     butt_size: 0,
     hip_width: 0,
     foot_size: 0,
+    // Refined natural feminine facial proportions (head / eyes / brows / nose / lips)
+    cheek_width: 0.10,         // subtle high-cheekbone width
+    cheekbones: 0.26,          // gently lifted sculpted cheekbones
+    cheek_hollow: 0.18,        // soft lower-cheek taper toward oval/heart contour
+    jaw_width: -0.36,          // softer, narrower feminine jawline
+    chin_depth: -0.14,         // delicate refined chin projection
+    nose_size: -0.14,          // refined feminine nose scale
+    nose_width: -0.22,         // slimmer elegant nose wings
+    nose_bridge: -0.06,        // soft feminine bridge curve
+    nose_tip: -0.04,           // refined tip projection
+    nose_tilt: 0.04,           // subtle natural tip angle
+    eye_size: 0.10,            // slightly larger expressive eyes
+    eye_slant: 0.16,           // subtle graceful almond canthal lift
+    lid_fullness: -0.16,       // softly defined upper lid depth (blink-safe offset)
+    brow_ridge: -0.30,         // smooth feminine forehead / receded brow ridge
+    brow_height: 0.20,         // gracefully lifted brows above glasses rim
+    brow_tilt: -0.08,          // slightly softened inner brow for warm approachable gaze
+    lip_size: 0.10,            // gently fuller overall lips
+    mouth_width: -0.08,        // refined feminine mouth width
+    mouth_raise: 0.10,         // subtly shorter youthful philtrum
+    upper_lip_fullness: 0.30,  // fuller defined upper lip
+    lower_lip_fullness: 0.32,  // balanced lush lower lip
+    upper_lip_protrude: 0.08,  // soft natural upper lip roll
+    lower_lip_protrude: 0.10,  // soft natural lower lip roll
+    cupids_bow: 0.28,          // well-defined feminine Cupid's bow
+    smile: 0.18,               // subtle warm pleasant resting expression
   },
   male: {
     height: 0,

@@ -137,17 +137,20 @@ const composite = /*@__PURE__*/ Fn(([dst, src]) => {
 });
 
 // ---- 1. Milky Way (1 Hardware-Filtered Atlas Fetch + GPU Early-Out!) ------
-const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap]) => {
+const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap, uSpaceFactor]) => {
   const out = vec4(0.0).toVar();
-  // Smooth astronomical twilight emergence (-0.03 down to -0.17 sun elevation).
-  const nightVis = smoothstep(float(-0.02), float(-0.17), uSkySunDir.y).mul(uMilkyWayIntensity);
+  // Smooth astronomical twilight emergence, OR full 360° glory in outer space!
+  const skyNight = smoothstep(float(-0.02), float(-0.17), uSkySunDir.y);
+  const effIntensity = max(uMilkyWayIntensity, uSpaceFactor.mul(1.75));
+  const nightVis = max(skyNight, uSpaceFactor).mul(effIntensity);
   const galNorth = vec3(GAL_NORTH_VEC.x, GAL_NORTH_VEC.y, GAL_NORTH_VEC.z);
   const galRight = vec3(GAL_RIGHT_VEC.x, GAL_RIGHT_VEC.y, GAL_RIGHT_VEC.z);
   const galFwd = vec3(GAL_FWD_VEC.x, GAL_FWD_VEC.y, GAL_FWD_VEC.z);
   const galLat = dot(dir, galNorth);
 
-  If(nightVis.greaterThan(0.002).and(dir.y.greaterThan(-0.04)).and(abs(galLat).lessThan(0.46)), () => {
-    const horizon = smoothstep(-0.03, 0.22, dir.y);
+  const visibleHemisphere = dir.y.greaterThan(-0.04).or(uSpaceFactor.greaterThan(0.01));
+  If(nightVis.greaterThan(0.002).and(visibleHemisphere).and(abs(galLat).lessThan(0.46)), () => {
+    const horizon = mix(smoothstep(-0.03, 0.22, dir.y), float(1.0), uSpaceFactor);
     const lon = atan(dot(dir, galRight), dot(dir, galFwd));
     const uCoord = lon.div(TWO_PI).add(0.5);
     const vCoord = clamp(galLat.div(0.90).add(0.5), 0.0, 1.0);
@@ -168,11 +171,10 @@ const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uM
     const cloudLum = starCloud.mul(riftCarve).add(fineDust.mul(0.28).mul(riftCarve));
     let col = armCol.mul(cloudLum).add(nebCol.mul(nebula).mul(riftCarve).mul(0.34));
 
-    // Subtle real-world moonlight sky-washout: a bright Full Moon high in the sky
-    // softens the Milky Way slightly, while a New Moon reveals full dark-sky glory.
+    // Subtle real-world moonlight sky-washout (zero atmospheric washout in space!).
     const moonFullness = max(0.0, dot(normalize(uMoonDir).negate(), normalize(uSunDir)));
     const moonElevVis = smoothstep(0.0, 0.35, normalize(uMoonDir).y);
-    const moonWash = float(1.0).sub(moonFullness.mul(moonElevVis).mul(0.35));
+    const moonWash = float(1.0).sub(moonFullness.mul(moonElevVis).mul(0.35).mul(oneMinus(uSpaceFactor)));
 
     // Smooth Gaussian latitude edge envelope ensures ZERO visible galactic band cutoff!
     const latEnvelope = smoothstep(0.45, 0.18, abs(galLat));
@@ -185,32 +187,33 @@ const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uM
 });
 
 // ---- 2. Telescope-Grade Moon (1 Atlas Fetch + Lommel-Seeliger + Early-Out!) -
-const renderMoon = /*@__PURE__*/ Fn(([dir, uMoonDir, uSunDir, uSkySunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost, uMoonMap]) => {
+const renderMoon = /*@__PURE__*/ Fn(([dir, uMoonDir, uSunDir, uSkySunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost, uMoonMap, uSpaceFactor]) => {
   const out = vec4(0.0).toVar();
   const mDir = normalize(uMoonDir);
   const elev = clamp(mDir.y, 0.0, 1.0);
-  const horizonFactor = pow(oneMinus(elev), 1.35);
+  const horizonFactor = pow(oneMinus(elev), 1.35).mul(oneMinus(uSpaceFactor));
   const sizeScale = float(1.0).add(uMoonHorizonBoost.mul(0.48).mul(horizonFactor));
   const angularSize = uMoonSize.mul(0.00125).mul(sizeScale);
   const maxR = angularSize.mul(5.2);
   const dist = angularDist(dir, mDir);
 
   // GPU Early-Out: 99%+ of sky dome pixels skip all Moon shading!
-  If(dist.lessThan(maxR).and(dir.y.greaterThan(-0.08)), () => {
+  const moonInSky = dir.y.greaterThan(-0.08).or(uSpaceFactor.greaterThan(0.01));
+  If(dist.lessThan(maxR).and(moonInSky), () => {
     const sunDir = normalize(uSunDir);
     const up = abs(mDir.y).greaterThan(0.92).select(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
     const right = normalize(cross(up, mDir));
     const top = normalize(cross(mDir, right));
 
     const disc = smoothstep(angularSize, angularSize.mul(0.968), dist);
-    const horizonFade = smoothstep(-0.025, 0.018, dir.y);
-    const daylight = smoothstep(-0.05, 0.22, uSkySunDir.y);
+    const horizonFade = mix(smoothstep(-0.025, 0.018, dir.y), float(1.0), uSpaceFactor);
+    const daylight = smoothstep(-0.05, 0.22, uSkySunDir.y).mul(oneMinus(uSpaceFactor));
     const nightVis = oneMinus(daylight);
     const fullness = saturate(dot(mDir.negate(), sunDir).mul(0.5).add(0.5));
 
-    // Atmospheric Rayleigh horizon extinction (golden harvest / amber rising Moon).
+    // Atmospheric Rayleigh horizon extinction (vanishes in orbital vacuum!).
     const airMass = float(1.0).div(max(elev, 0.045));
-    const ext = clamp(float(0.19).mul(log(airMass)), 0.0, 0.82);
+    const ext = clamp(float(0.19).mul(log(airMass)), 0.0, 0.82).mul(oneMinus(uSpaceFactor));
     const atmoTint = vec3(
       float(1.0).add(ext.mul(0.32)),
       float(1.0).sub(ext.mul(0.24)),
@@ -297,19 +300,22 @@ const renderMoon = /*@__PURE__*/ Fn(([dir, uMoonDir, uSunDir, uSkySunDir, uMoonS
 const renderPlanet = /*@__PURE__*/ Fn(([
   dir, index, uPlanetsVisible, uPlanetScale, uPlanetGlow,
   uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB,
-  uPlanetBands, uSunDir, uSkySunDir, uTime,
+  uPlanetBands, uSunDir, uSkySunDir, uTime, uSpaceFactor,
 ]) => {
   const out = vec4(0.0).toVar();
   const pDir = normalize(uPlanetDir.element(index));
-  const angularSize = uPlanetSize.element(index).mul(uPlanetScale).mul(0.00072);
+  // Boost planet presence slightly in outer space so Saturn's rings & Jupiter look dramatic!
+  const effScale = uPlanetScale.mul(float(1.0).add(uSpaceFactor.mul(1.15)));
+  const angularSize = uPlanetSize.element(index).mul(effScale).mul(0.00072);
   const isSaturn = float(index).greaterThan(2.5);
   const boundMult = isSaturn.select(float(4.5), float(3.8));
   const dist = angularDist(dir, pDir);
-  // Planets emerge gracefully during twilight (brightest Venus/Jupiter visible at dusk!).
-  const planetVis = smoothstep(float(0.06), float(-0.08), uSkySunDir.y).mul(uPlanetsVisible);
+  // Planets emerge gracefully during twilight, OR shine brightly in outer space!
+  const planetVis = max(smoothstep(float(0.06), float(-0.08), uSkySunDir.y), uSpaceFactor).mul(uPlanetsVisible);
 
   // GPU Early-Out: 99.6% of sky dome pixels skip all planet & ring math!
-  If(planetVis.greaterThan(0.002).and(dist.lessThan(angularSize.mul(boundMult))).and(dir.y.greaterThan(-0.04)), () => {
+  const planetInSky = dir.y.greaterThan(-0.04).or(uSpaceFactor.greaterThan(0.01));
+  If(planetVis.greaterThan(0.002).and(dist.lessThan(angularSize.mul(boundMult))).and(planetInSky), () => {
     const up = abs(pDir.y).greaterThan(0.92).select(vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
     const right = normalize(cross(up, pDir));
     const top = normalize(cross(pDir, right));
@@ -317,7 +323,7 @@ const renderPlanet = /*@__PURE__*/ Fn(([
     const dd = dot(lp, lp);
     const disc = smoothstep(angularSize, angularSize.mul(0.92), dist);
     const sunDir = normalize(uSunDir);
-    const horizonFade = smoothstep(-0.03, 0.08, dir.y);
+    const horizonFade = mix(smoothstep(-0.03, 0.08, dir.y), float(1.0), uSpaceFactor);
 
     // Light direction in planet local tangent frame for consistent phase & ring shadows.
     const lightLocal = normalize(vec3(dot(sunDir, right), dot(sunDir, top), max(dot(sunDir, pDir.negate()), -0.65)));
@@ -415,9 +421,9 @@ const renderPlanet = /*@__PURE__*/ Fn(([
 });
 
 // ---- 4. Occasional Shooting Stars (Meteors) — Zero Extra Draw Calls! ------
-const renderMeteors = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uMeteorsEnabled]) => {
+const renderMeteors = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uMeteorsEnabled, uSpaceFactor]) => {
   const out = vec4(0.0).toVar();
-  const nightVis = smoothstep(float(-0.04), float(-0.15), uSkySunDir.y).mul(uMeteorsEnabled);
+  const nightVis = max(smoothstep(float(-0.04), float(-0.15), uSkySunDir.y), uSpaceFactor).mul(uMeteorsEnabled);
 
   If(nightVis.greaterThan(0.01).and(dir.y.greaterThan(0.06)), () => {
     const cycleLen = float(9.5);
@@ -690,6 +696,18 @@ export class CelestialBodies {
     }
   }
 
+  /** Set orbital outer-space factor (0 = planetary surface, 1 = pure 360° outer space!). */
+  setSpaceFactor(factor = 0) {
+    const clamped = THREE.MathUtils.clamp(Number(factor) || 0, 0, 1);
+    this.settings.spaceFactor = clamped;
+    if (this.material) {
+      this.material.userData.uniforms.uSpaceFactor.value = clamped;
+    }
+    if (this.starMaterial) {
+      this.starMaterial.userData.uniforms.uSpaceFactor.value = clamped;
+    }
+  }
+
   update(time = 0) {
     if (this.camera) this.group.position.copy(this.camera.position);
     if (this.material) this.material.userData.uniforms.uTime.value = time;
@@ -733,6 +751,7 @@ function createCelestialMaterial(settings, moonAtlas, milkyWayAtlas) {
   const uPlanetsVisible = uniform(settings.planetsVisible ? 1 : 0);
   const uPlanetScale = uniform(settings.planetScale);
   const uPlanetGlow = uniform(settings.planetGlow);
+  const uSpaceFactor = uniform(settings.spaceFactor ?? 0.0);
 
   // 0: Mars, 1: Venus, 2: Jupiter (with Great Red Spot), 3: Saturn (with 3D Rings!)
   const uPlanetDir = uniformArray([
@@ -763,14 +782,14 @@ function createCelestialMaterial(settings, moonAtlas, milkyWayAtlas) {
 
   // Far-to-near composite: Milky Way -> Aurora -> Meteors -> 4 Planets (incl. Saturn rings) -> Moon.
   const fragment = Fn(() => {
-    let color = renderMilkyWay(dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap);
+    let color = renderMilkyWay(dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap, uSpaceFactor);
     color = composite(color, renderAurora(dir, uTime, uSkySunDir, uAuroraIntensity));
-    color = composite(color, renderMeteors(dir, uTime, uSkySunDir, uMeteorsEnabled));
-    color = composite(color, renderPlanet(dir, 0, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
-    color = composite(color, renderPlanet(dir, 1, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
-    color = composite(color, renderPlanet(dir, 2, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
-    color = composite(color, renderPlanet(dir, 3, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime));
-    color = composite(color, renderMoon(dir, uMoonDir, uSunDir, uSkySunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost, uMoonMap));
+    color = composite(color, renderMeteors(dir, uTime, uSkySunDir, uMeteorsEnabled, uSpaceFactor));
+    color = composite(color, renderPlanet(dir, 0, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime, uSpaceFactor));
+    color = composite(color, renderPlanet(dir, 1, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime, uSpaceFactor));
+    color = composite(color, renderPlanet(dir, 2, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime, uSpaceFactor));
+    color = composite(color, renderPlanet(dir, 3, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime, uSpaceFactor));
+    color = composite(color, renderMoon(dir, uMoonDir, uSunDir, uSkySunDir, uMoonSize, uMoonGlow, uMoonHorizonBoost, uMoonMap, uSpaceFactor));
 
     If(color.w.lessThanEqual(0.001), () => { Discard(); });
     return color;
@@ -787,7 +806,7 @@ function createCelestialMaterial(settings, moonAtlas, milkyWayAtlas) {
 
   material.userData.uniforms = {
     uTime, uSunDir, uSkySunDir, uMoonDir, uMoonSize, uMoonGlow, uMoonHorizonBoost,
-    uMilkyWayIntensity, uMeteorsEnabled, uAuroraIntensity,
+    uMilkyWayIntensity, uMeteorsEnabled, uAuroraIntensity, uSpaceFactor,
     uPlanetsVisible, uPlanetScale, uPlanetGlow,
     uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands,
   };
@@ -826,6 +845,7 @@ function createStarMaterial(settings, renderer, attrs) {
   const uSkySunDir = uniform(new THREE.Vector3(0.45, 0.86, 0.24).normalize());
   const uMoonDir = uniform(directionFromAngles(settings.moonElevation, settings.moonAzimuth));
   const uMoonAngularSize = uniform(settings.moonSize * 0.00125);
+  const uSpaceFactor = uniform(settings.spaceFactor ?? 0.0);
 
   const iPosition = instancedBufferAttribute(attrs.iPosition, 'vec3');
   const iSize = instancedBufferAttribute(attrs.iSize, 'float');
@@ -840,11 +860,11 @@ function createStarMaterial(settings, renderer, attrs) {
   const brightNorm = clamp(iBright.sub(0.25).div(1.25), 0.0, 1.0);
   const emergeStart = mix(float(-0.04), float(0.035), brightNorm);
   const emergeEnd = mix(float(-0.18), float(-0.07), brightNorm);
-  const twilightVis = smoothstep(emergeStart, emergeEnd, uSkySunDir.y);
+  const twilightVis = max(smoothstep(emergeStart, emergeEnd, uSkySunDir.y), uSpaceFactor);
 
   // Exact lunar occultation: hide stars behind the Moon's disc!
   const behindMoon = angularDist(skyDir, normalize(uMoonDir)).lessThan(uMoonAngularSize.mul(0.99));
-  const horizon = smoothstep(-0.02, 0.16, skyDir.y);
+  const horizon = mix(smoothstep(-0.02, 0.16, skyDir.y), float(1.0), uSpaceFactor);
   const culled = uStarsVisible.lessThan(0.5)
     .or(twilightVis.lessThanEqual(0.002))
     .or(horizon.lessThanEqual(0.0))
@@ -870,7 +890,7 @@ function createStarMaterial(settings, renderer, attrs) {
     const twWave = sin(uTime.mul(twSpeed).add(iPhase))
       .mul(0.6)
       .add(sin(uTime.mul(twSpeed.mul(1.83)).add(iPhase.mul(2.3))).mul(0.4));
-    const twAmp = clamp(float(0.08).add(airmass.mul(0.085)), 0.08, 0.42);
+    const twAmp = clamp(float(0.08).add(airmass.mul(0.085)), 0.08, 0.42).mul(oneMinus(uSpaceFactor));
     const twinkle = float(1.0).add(twWave.mul(twAmp));
 
     // Crisp pinpoint airy disc core + soft glow + delicate 4-point diffraction spikes on bright beacons.
@@ -907,7 +927,7 @@ function createStarMaterial(settings, renderer, attrs) {
   material.toneMapped = false;
 
   material.userData.uniforms = {
-    uTime, uStarSize, uStarOpacity, uStarsVisible, uBasePixels, uPixelRatio, uSkySunDir, uMoonDir, uMoonAngularSize,
+    uTime, uStarSize, uStarOpacity, uStarsVisible, uBasePixels, uPixelRatio, uSkySunDir, uMoonDir, uMoonAngularSize, uSpaceFactor,
   };
   return material;
 }

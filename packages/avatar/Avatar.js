@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { computeBoneAdjustments } from './sliders.js';
+import { computeBoneAdjustments, SEX_PRESETS } from './sliders.js';
 import { buildNippleMorph, applyNippleMorph } from './nipple.js';
 import { SoftBodyPhysics } from './physics.js';
 import { PBRMaterialStack } from './pbr.js';
@@ -29,32 +29,56 @@ const EYE = new THREE.MeshStandardMaterial({
 // metallic/ao where shipped); the eyes only have an albedo map.
 const DEFAULT_SKIN = {
   face: {
-    albedo: 'textures/android_face.png',
-    normal: 'textures/android_face_normal.jpg',
-    roughness: 'textures/android_face_roughness.jpg',
-    metallic: 'textures/android_face_metallic.jpg',
-    ao: 'textures/android_face_ao.jpg',
+    albedo: 'textures/human_face.png',
+    normal: 'textures/human_face_normal.jpg',
+    roughness: 'textures/human_face_roughness.jpg',
+    ao: 'textures/human_face_ao.jpg',
   },
   upper: {
-    albedo: 'textures/android_upper.png',
-    normal: 'textures/android_upper_normal.jpg',
-    roughness: 'textures/android_upper_roughness.jpg',
-    metallic: 'textures/android_upper_metallic.jpg',
-    ao: 'textures/android_upper_ao.jpg',
+    albedo: 'textures/human_upper.png',
+    normal: 'textures/human_upper_normal.jpg',
+    roughness: 'textures/human_upper_roughness.jpg',
+    ao: 'textures/human_upper_ao.jpg',
   },
   lower: {
-    albedo: 'textures/android_lower.png',
-    normal: 'textures/android_lower_normal.jpg',
-    roughness: 'textures/android_lower_roughness.jpg',
-    metallic: 'textures/android_lower_metallic.jpg',
-    ao: 'textures/android_lower_ao.jpg',
+    albedo: 'textures/human_lower.png',
+    normal: 'textures/human_lower_normal.jpg',
+    roughness: 'textures/human_lower_roughness.jpg',
+    ao: 'textures/human_lower_ao.jpg',
   },
   eyes: {
-    albedo: 'textures/blue_eyes.png',
+    albedo: 'textures/human_eyes.png',
+    normal: 'textures/human_eyes_normal.jpg',
+    roughness: 'textures/human_eyes_roughness.jpg',
   },
 };
 
-const TEXTURE_SIZE = 1024;
+const DEFAULT_LAYERS = {
+  upper: [
+    {
+      name: 'Prometheus Top',
+      albedo: 'textures/layers/prometheus_upper.png',
+      normal: 'textures/layers/prometheus_upper_normal.jpg',
+      roughness: 'textures/layers/prometheus_upper_roughness.jpg',
+      metallic: 'textures/layers/prometheus_upper_metallic.jpg',
+    },
+  ],
+  lower: [
+    {
+      name: 'Prometheus Bottom',
+      albedo: 'textures/layers/prometheus_lower.png',
+      normal: 'textures/layers/prometheus_lower_normal.jpg',
+      roughness: 'textures/layers/prometheus_lower_roughness.jpg',
+      metallic: 'textures/layers/prometheus_lower_metallic.jpg',
+    },
+  ],
+};
+
+const DEFAULT_HAIR = 'hair.glb';
+const DEFAULT_GLASSES = 'glasses.glb';
+const DEFAULT_SHOES = { left: 'shoe_left.glb', right: 'shoe_right.glb' };
+
+const TEXTURE_SIZE = 2048;
 
 // Eye look-at: clamp how far the eyeballs can swing from rest so they never
 // roll back into the skull when the target is behind / extreme.
@@ -77,7 +101,7 @@ const REGION_DEFAULTS = {
   face: { layered: false, baseColor: 0xd9a78b, roughness: 0.55, metalness: 0.0 },
   upper: { layered: true, baseColor: 0xd9a78b, roughness: 0.55, metalness: 0.0 },
   lower: { layered: true, baseColor: 0xd9a78b, roughness: 0.55, metalness: 0.0 },
-  eyes: { layered: false, baseColor: 0xf2f2f5, roughness: 0.25, metalness: 0.0 },
+  eyes: { layered: false, baseColor: 0xf4f2ee, roughness: 0.04, metalness: 0.0 },
 };
 // Global roughness/metalness sliders drive the skin regions (not the eyes).
 const SKIN_REGIONS = ['face', 'upper', 'lower'];
@@ -192,9 +216,17 @@ export class Avatar {
     this._fades = []; // actions ramping out; { action, mixer, clip, t } — stopped at t<=0
     this._regions = {}; // region -> PBRMaterialStack
     this._textured = true;
-    this.pecPhysics = new SoftBodyPhysics(this);
-    // Glute jiggle/sag — single BUTT collision volume, sag aimed by the pelvis.
-    this.glutePhysics = new SoftBodyPhysics(this, { bones: ['BUTT'], trackBones: ['mPelvis'] });
+    this.pecPhysics = new SoftBodyPhysics(this, {
+      preset: 'pec',
+      bones: ['LEFT_PEC', 'RIGHT_PEC'],
+      trackBones: ['mChest', 'mPelvis'],
+    });
+    // Glute jiggle/sag — athletic viscoelastic BUTT volume driven by pelvis acceleration.
+    this.glutePhysics = new SoftBodyPhysics(this, {
+      preset: 'glute',
+      bones: ['BUTT'],
+      trackBones: ['mPelvis'],
+    });
 
     // ---- composed per-avatar capabilities ----
     // Each takes this avatar and holds its own state, so they're independent
@@ -209,7 +241,7 @@ export class Avatar {
     this.lookAt = { enabled: false, target: new THREE.Vector3(), _was: false };
   }
 
-  async load(basePath, { parts = DEFAULT_PARTS, skin = DEFAULT_SKIN } = {}) {
+  async load(basePath, { parts = DEFAULT_PARTS, skin = DEFAULT_SKIN, layers = DEFAULT_LAYERS, hair = DEFAULT_HAIR, glasses = DEFAULT_GLASSES, shoes = DEFAULT_SHOES } = {}) {
     if (typeof basePath !== 'string' || !basePath) {
       throw new Error(
         'Avatar.load(basePath): basePath is required — pass the URL/path to the ' +
@@ -223,6 +255,11 @@ export class Avatar {
     for (const [region, cfg] of Object.entries(REGION_DEFAULTS)) {
       this._regions[region] = new PBRMaterialStack({ size: TEXTURE_SIZE, ...cfg });
     }
+    // Photorealistic wet corneal catchlights on eyes (crisp sky/sun IBL reflections)
+    if (this._regions.eyes?.material) {
+      this._regions.eyes.material.envMapIntensity = 1.65;
+      this._regions.eyes.material.normalScale.set(0.35, 0.35);
+    }
     await Promise.all(
       Object.entries(skin).flatMap(([region, channels]) =>
         Object.entries(channels).map(async ([channel, file]) => {
@@ -234,6 +271,27 @@ export class Avatar {
         })
       )
     );
+    if (layers) {
+      await Promise.all(
+        Object.entries(layers).flatMap(([region, list]) => {
+          const stack = this._regions[region];
+          if (!stack?.layered || !Array.isArray(list)) return [];
+          return list.map(async (spec) => {
+            const idx = stack.addLayer(spec.name);
+            const entries = Object.entries(spec).filter(([k, v]) => k !== 'name' && v);
+            const loaded = await Promise.all(
+              entries.map(async ([ch, file]) => [ch, await loadImage(resolveUrl(basePath, file))])
+            );
+            // Set non-albedo channels first, then albedo last so one clean recomposite masks all channels.
+            for (const [ch, img] of loaded) {
+              if (ch !== 'albedo') stack.setLayerMap(idx, ch, img);
+            }
+            const alb = loaded.find(([ch]) => ch === 'albedo');
+            if (alb) stack.setLayerMap(idx, 'albedo', alb[1]);
+          });
+        })
+      );
+    }
 
     const loads = Object.entries(parts).map(async ([name, file]) => {
       const url = resolveUrl(basePath, file);
@@ -297,8 +355,43 @@ export class Avatar {
     this.parts.body.root.traverse((obj) => {
       if (obj.isSkinnedMesh && !this._nippleMorph) this._nippleMorph = buildNippleMorph(obj);
     });
+    if (this._nippleMorph && SEX_PRESETS.female?.nipple) {
+      applyNippleMorph(this._nippleMorph, SEX_PRESETS.female.nipple);
+    }
 
     this.graftHeadParts();
+    // Apply default feminine facial & body shape preset immediately on boot
+    if (SEX_PRESETS.female) {
+      this.applyShape(SEX_PRESETS.female);
+    }
+    if (hair) {
+      try {
+        await this.attachments.attachUrl(resolveUrl(basePath, hair), 'mHead', {}, 'Hair');
+      } catch (err) {
+        console.warn('[Avatar] Optional hair attachment failed to load:', err);
+      }
+    }
+    if (glasses) {
+      try {
+        await this.attachments.attachUrl(resolveUrl(basePath, glasses), 'mHead', {}, 'Glasses');
+      } catch (err) {
+        console.warn('[Avatar] Optional glasses attachment failed to load:', err);
+      }
+    }
+    if (shoes) {
+      const shoeSpecs = [
+        ['left', 'mAnkleLeft', 'Left Boot'],
+        ['right', 'mAnkleRight', 'Right Boot'],
+      ];
+      for (const [side, boneName, label] of shoeSpecs) {
+        if (!shoes[side]) continue;
+        try {
+          await this.attachments.attachUrl(resolveUrl(basePath, shoes[side]), boneName, {}, label);
+        } catch (err) {
+          console.warn(`[Avatar] Optional ${label} attachment failed to load:`, err);
+        }
+      }
+    }
     this.pecPhysics.captureBasePositions();
     this.glutePhysics.captureBasePositions();
     return this;

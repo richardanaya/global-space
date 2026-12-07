@@ -14,7 +14,7 @@ import { showPanel, hidePanel } from './panelFade.js';
 
 const CONNECTION_PREFIX = 'mv1:';
 const SYNC_INTERVAL = 1 / 20;
-const LOCO_GLB = new URL('./packages/avatar/anims/UAL1_Standard.glb', import.meta.url).href;
+const LOCO_GLB = new URL('./packages/avatar/anims/Scientist_Female.glb', import.meta.url).href;
 const LOCO_ANIMS = {
   walk: 'Walk_Loop',
   run: 'Jog_Fwd_Loop',
@@ -23,7 +23,7 @@ const LOCO_ANIMS = {
   jump: 'Jump_Start',
   jumpLoop: 'Jump_Loop',
   jumpLand: 'Jump_Land',
-  hover: 'Jump_Loop',
+  hover: 'Hover_Loop',
   crouchIdle: 'Crouch_Idle_Loop',
   crouchWalk: 'Crouch_Fwd_Loop',
 };
@@ -81,11 +81,13 @@ function lerpAngle(a, b, t) {
 }
 
 export class MultiplayerManager {
-  constructor({ scene, player, modelsUrl, onStatus }) {
+  constructor({ scene, player, modelsUrl, onStatus, onChat, headless = false }) {
     this.scene = scene;
     this.player = player;
     this.modelsUrl = modelsUrl;
     this.onStatus = onStatus ?? (() => {});
+    this.onChat = onChat ?? (() => {});
+    this.headless = Boolean(headless);
 
     this.localId = crypto.randomUUID();
     this.localName = '';
@@ -97,16 +99,54 @@ export class MultiplayerManager {
     this._clips = null;
     this._clipsReady = false;
     this._open = false;
+    this._lastStatus = 'Offline';
 
-    this._buildPanel();
+    if (!this.headless) this._buildPanel();
   }
 
   setLocalName(name) { this.localName = resolveAgentName(name); }
 
-  open() { this._open = true; showPanel(this.panel); }
-  close() { this._open = false; hidePanel(this.panel); }
+  open() { if (!this.panel) return; this._open = true; showPanel(this.panel); }
+  close() { if (!this.panel) return; this._open = false; hidePanel(this.panel); }
   isOpen() { return this._open; }
   toggle() { this._open ? this.close() : this.open(); }
+
+  getState() {
+    const activePeers = [];
+    for (const [id, peer] of this.peers) {
+      activePeers.push({
+        id,
+        name: peer.name || null,
+        playerId: peer.playerId || null,
+        pending: Boolean(peer.isPending),
+        state: peer.dc?.readyState ?? peer.pc?.connectionState ?? 'unknown',
+      });
+    }
+    const remoteAvatars = [];
+    for (const [playerId, remote] of this.remotes) {
+      remoteAvatars.push({
+        playerId,
+        name: remote.name,
+        position: remote.pos.toArray(),
+        yaw: remote.yaw,
+        anim: remote.anim,
+      });
+    }
+    const activeCount = this._activePeerCount();
+    const mode = activeCount > 0
+      ? (this.isHost ? 'host' : 'guest')
+      : (this.pendingOffers.size > 0 ? 'connecting' : 'offline');
+    return {
+      localId: this.localId,
+      localName: this.localName || null,
+      mode,
+      status: this._lastStatus,
+      connectedPeers: activeCount,
+      pendingOffers: this.pendingOffers.size,
+      peers: activePeers,
+      remotes: remoteAvatars,
+    };
+  }
 
   get connectedCount() { return this.peers.size; }
 
@@ -321,6 +361,37 @@ export class MultiplayerManager {
       if (this.isHost) this._broadcast(raw, fromPeer.peerId);
       return;
     }
+
+    if (msg.t === 'chat') {
+      if (msg.id === this.localId) return;
+      const entry = {
+        id: msg.msgId || crypto.randomUUID(),
+        senderId: msg.id,
+        sender: msg.name || fromPeer.name || 'Guest',
+        channel: msg.channel || 'say',
+        text: String(msg.text || ''),
+        position: Array.isArray(msg.pos) ? msg.pos : null,
+        timestamp: msg.ts || new Date().toISOString(),
+        remote: true,
+      };
+      this.onChat(entry);
+      if (this.isHost) this._broadcast(raw, fromPeer.peerId);
+      return;
+    }
+  }
+
+  sendChat({ text, channel = 'say', position = null, msgId = null, timestamp = null } = {}) {
+    const payload = JSON.stringify({
+      t: 'chat',
+      id: this.localId,
+      msgId: msgId || crypto.randomUUID(),
+      name: this.localName || this.player?.agentName || 'Explorer',
+      channel,
+      text: String(text || ''),
+      pos: position,
+      ts: timestamp || new Date().toISOString(),
+    });
+    this._broadcast(payload);
   }
 
   _activePeerCount() {
@@ -363,6 +434,7 @@ export class MultiplayerManager {
   }
 
   _setStatus(text) {
+    this._lastStatus = text;
     if (this._statusEl) this._statusEl.textContent = text;
   }
 

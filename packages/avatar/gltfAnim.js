@@ -115,7 +115,53 @@ export function getGltfClip(glbFile, glbAnimName) {
 async function _loadAndRetarget(glbFile, avatar, signal) {
   const loader = new GLTFLoader();
   const gltf = await loader.loadAsync(glbFile, undefined, signal ? { signal } : undefined);
-  const ctx = _buildXform(gltf.parser.json.nodes, avatar);
+  const nodes = gltf.parser.json.nodes || [];
+
+  // Native Ruth2 Z-up animation GLB (e.g. Scientist_Female.glb): bones are already
+  // named mPelvis/mTorso/... with identity rest rotations in Ruth2 bone-local space!
+  if (nodes.some((n) => n.name === 'mPelvis')) {
+    const pelvisNode = nodes.find((n) => n.name === 'mPelvis');
+    const t0 = pelvisNode?.translation
+      ? new THREE.Vector3(pelvisNode.translation[0], pelvisNode.translation[1], pelvisNode.translation[2])
+      : new THREE.Vector3(0, 0, 1.067);
+    const ruthRest = avatar?.parts?.body?.rest?.get('mPelvis')?.p ?? t0;
+    const v = new THREE.Vector3();
+
+    const clips = new Map();
+    for (const glbAnim of gltf.animations) {
+      const tracks = [];
+      for (const track of glbAnim.tracks) {
+        const dotIdx = track.name.lastIndexOf('.');
+        const nodeName = dotIdx > 0 ? track.name.slice(0, dotIdx) : track.name;
+        const prop = dotIdx > 0 ? track.name.slice(dotIdx + 1) : '';
+        if (!nodeName.startsWith('m')) continue;
+        if (prop === 'quaternion') {
+          tracks.push(new THREE.QuaternionKeyframeTrack(
+            `${nodeName}.quaternion`,
+            Array.isArray(track.times) ? new Float32Array(track.times) : new Float32Array(track.times),
+            new Float32Array(track.values),
+          ));
+        } else if (prop === 'position' && nodeName === 'mPelvis') {
+          const values = new Float32Array(track.values.length);
+          for (let i = 0; i < track.values.length; i += 3) {
+            v.fromArray(track.values, i).sub(t0).add(ruthRest);
+            v.toArray(values, i);
+          }
+          tracks.push(new THREE.VectorKeyframeTrack(
+            'mPelvis.position',
+            Array.isArray(track.times) ? new Float32Array(track.times) : new Float32Array(track.times),
+            values,
+          ));
+        }
+      }
+      if (tracks.length) {
+        clips.set(glbAnim.name, new THREE.AnimationClip(glbAnim.name, glbAnim.duration, tracks));
+      }
+    }
+    return clips;
+  }
+
+  const ctx = _buildXform(nodes, avatar);
 
   const clips = new Map();
   for (const glbAnim of gltf.animations) {
@@ -203,6 +249,80 @@ const _C = new THREE.Quaternion()
   .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
 const _IDENT = new THREE.Quaternion();
 
+// Natural anatomical Bento hand poses in Ruth2 bone-local space (+X fwd, +Y left, +Z up).
+// Left fingers curl inward with -X rotation; right fingers curl inward with +X rotation.
+// Left thumb rests/curls inward with -Z yaw & -X flex; right thumb with +Z yaw & +X flex.
+// UAL1's Idle/Walk/Run clips bake a stubby 232° clenched combat fist with an inverted thumb_03
+// axis that hyper-extends Ruth2's Bento thumb ~87° backwards and pushes fingertips through the palm.
+const RELAXED_HAND_ANIMS = new Set([
+  'Idle_Loop', 'Idle_Talking_Loop', 'Walk_Loop', 'Walk_Formal_Loop',
+  'Walk_Carry_Loop', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop',
+]);
+const ATHLETIC_HAND_ANIMS = new Set([
+  'Jog_Fwd_Loop', 'Sprint_Loop',
+]);
+
+// Per-finger relaxed natural cascade (radians): [proximal, middle, distal]
+const RELAXED_CURL = {
+  Index:  [0.24, 0.34, 0.20],
+  Middle: [0.32, 0.44, 0.26],
+  Ring:   [0.40, 0.54, 0.32],
+  Pinky:  [0.48, 0.62, 0.38],
+};
+// Athletic runner's loose curl (comfortable, never clips through palm)
+const ATHLETIC_CURL = {
+  Index:  [0.58, 0.72, 0.44],
+  Middle: [0.66, 0.80, 0.50],
+  Ring:   [0.74, 0.88, 0.54],
+  Pinky:  [0.82, 0.94, 0.58],
+};
+// Natural relaxed / athletic thumb opposition:
+// In Ruth2 left hand (+X fwd, +Y out along fingers, -Z palm), +Z yaw swings thumb inward toward
+// index finger and -X flex curls thumb gently down toward the palm!
+const THUMB_POSE = {
+  relaxed: [
+    [-0.36, 0.10, 0.42],  // Thumb1: rested naturally alongside index knuckle
+    [-0.18, 0.05, 0.20],  // Thumb2: soft inward bend
+    [-0.12, 0.04, 0.14],  // Thumb3: gentle natural tip
+  ],
+  athletic: [
+    [-0.46, 0.14, 0.56],
+    [-0.26, 0.08, 0.30],
+    [-0.20, 0.06, 0.22],
+  ],
+};
+
+const _handEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const _handQuat = new THREE.Quaternion();
+
+function _makeNaturalHandQuat(ruthName, mode) {
+  const isLeft = ruthName.endsWith('Left');
+  const sideSign = isLeft ? 1 : -1;
+
+  const thumbMatch = /^mHandThumb([123])(Left|Right)$/.exec(ruthName);
+  if (thumbMatch) {
+    const j = parseInt(thumbMatch[1], 10) - 1;
+    const [rx, ry, rz] = THUMB_POSE[mode][j];
+    // Left thumb: -X flex, +Y dip, -Z inward yaw; Right thumb mirrors X & Z!
+    _handEuler.set(rx * sideSign, ry, rz * sideSign, 'XYZ');
+    return _handQuat.setFromEuler(_handEuler).clone();
+  }
+
+  const fingerMatch = /^mHand(Index|Middle|Ring|Pinky)([123])(Left|Right)$/.exec(ruthName);
+  if (fingerMatch) {
+    const finger = fingerMatch[1];
+    const j = parseInt(fingerMatch[2], 10) - 1;
+    const curl = (mode === 'athletic' ? ATHLETIC_CURL : RELAXED_CURL)[finger][j];
+    // Subtle natural splay on proximal knuckle so fingers don't collide
+    const splayMap = { Index: 0.04, Middle: 0.0, Ring: -0.03, Pinky: -0.07 };
+    const splay = j === 0 ? splayMap[finger] * sideSign : 0;
+    // Left finger curls inward around -X; right finger curls inward around +X
+    _handEuler.set(-curl * sideSign, 0, splay, 'XYZ');
+    return _handQuat.setFromEuler(_handEuler).clone();
+  }
+  return null;
+}
+
 function _retargetGltfClip(glbAnim, { xform, pelvisPos }) {
   // glTF clip tracks: name = "nodeName.quaternion" (property)
   // We need to re-key them as "ruthBoneName.quaternion" and remap quaternions.
@@ -244,6 +364,31 @@ function _retargetGltfClip(glbAnim, { xform, pelvisPos }) {
     if (!x) continue; // unmapped or missing rest data
 
     if (prop === 'quaternion') {
+      // Check if this is a Bento hand/finger bone on a UAL1 clip with static hyper-curled combat fists
+      // or inverted thumb hyper-extension. Replace static fist tracks with natural anatomical hand pose,
+      // and sanitize thumb/finger extremes on all other clips so thumbs never bend backwards.
+      const isFinger = ruthName.startsWith('mHand');
+      const handMode = isFinger
+        ? (RELAXED_HAND_ANIMS.has(glbAnim.name) ? 'relaxed'
+          : ATHLETIC_HAND_ANIMS.has(glbAnim.name) ? 'athletic' : null)
+        : null;
+
+      const values = new Float32Array(track.values.length);
+      if (handMode) {
+        const natQ = _makeNaturalHandQuat(ruthName, handMode);
+        if (natQ) {
+          for (let i = 0; i < track.values.length; i += 4) {
+            natQ.toArray(values, i);
+          }
+          tracks.push(new THREE.QuaternionKeyframeTrack(
+            `${ruthName}.quaternion`,
+            Array.isArray(track.times) ? new Float32Array(track.times) : track.times,
+            values,
+          ));
+          continue;
+        }
+      }
+
       // Delta-from-bind retarget. The source track holds the FULL local
       // rotation f (which equals the bind rotation at rest), so:
       //   Δ = f · restSrc⁻¹          — motion relative to bind, in parent frame
@@ -251,11 +396,32 @@ function _retargetGltfClip(glbAnim, { xform, pelvisPos }) {
       // where P = C · Wrest[parent]. At the source bind pose Δ = identity, so
       // Ruth falls back to its own natural rest. For a world-aligned source
       // (Wrest = restSrc = identity) this collapses to the BVH formula C·f·C⁻¹.
-      const values = new Float32Array(track.values.length);
+      const isThumb = ruthName.startsWith('mHandThumb');
+      const isLeft = ruthName.endsWith('Left');
       for (let i = 0; i < track.values.length; i += 4) {
         _qTmp.fromArray(track.values, i);  // f
         _qTmp.multiply(x.restInv);         // Δ = f · restSrc⁻¹
         _qTmp.premultiply(x.P).multiply(x.Pinv); // P · Δ · P⁻¹
+        // Clamp out UAL1 thumb hyper-extension & extreme finger over-curl on non-preset clips too
+        if (isThumb) {
+          _handEuler.setFromQuaternion(_qTmp, 'XYZ');
+          const s = isLeft ? 1 : -1;
+          // Prevent thumb from ever bending backwards (+Z for left, -Z for right)
+          if (_handEuler.z * s > 0.12) _handEuler.z = -Math.min(Math.abs(_handEuler.z) * 0.45, 0.55) * s;
+          _handEuler.x = THREE.MathUtils.clamp(_handEuler.x, -0.55, 0.55);
+          _handEuler.y = THREE.MathUtils.clamp(_handEuler.y, -0.35, 0.35);
+          _qTmp.setFromEuler(_handEuler);
+        } else if (isFinger) {
+          _handEuler.setFromQuaternion(_qTmp, 'XYZ');
+          const s = isLeft ? 1 : -1;
+          // Clamp finger flex to realistic human range [-1.05 rad inward .. +0.18 rad extension]
+          const flex = -_handEuler.x * s;
+          const clampedFlex = THREE.MathUtils.clamp(flex, -0.18, 1.05);
+          _handEuler.x = -clampedFlex * s;
+          _handEuler.y = THREE.MathUtils.clamp(_handEuler.y, -0.20, 0.20);
+          _handEuler.z = THREE.MathUtils.clamp(_handEuler.z, -0.25, 0.25);
+          _qTmp.setFromEuler(_handEuler);
+        }
         _qTmp.toArray(values, i);
       }
       tracks.push(new THREE.QuaternionKeyframeTrack(

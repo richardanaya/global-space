@@ -515,109 +515,369 @@
     .connect-status b, .connect-peers b { color: var(--accent-2); }
 
     #hud {
-      left: 50%; bottom: 14px; right: auto; transform: translateX(-50%);
-      background: linear-gradient(155deg, rgba(11,18,28,.78), rgba(5,9,14,.82));
-      border: 1px solid var(--line); border-radius: 3px;
-      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-      box-shadow: 0 10px 30px rgba(0,0,0,.5);
-      font: 10.5px var(--mono); letter-spacing: .06em; text-transform: uppercase;
-      color: var(--dim); text-shadow: none; padding: 7px 14px; max-width: min(94vw, 1100px); text-align: center;
+      left: 50%; bottom: 16px; right: auto; z-index: 18;
+      display: inline-flex; align-items: center; gap: 14px;
+      transform: translate(-50%, 10px);
+      background: rgba(8, 13, 22, 0.46);
+      border: 1px solid rgba(226, 238, 252, 0.14);
+      border-radius: 999px;
+      backdrop-filter: blur(14px) saturate(125%); -webkit-backdrop-filter: blur(14px) saturate(125%);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      font: 400 11px/1.6 var(--sans); letter-spacing: .04em; text-transform: none;
+      color: rgba(216, 228, 242, 0.72); text-shadow: none;
+      padding: 8px 12px 8px 22px; width: max-content; max-width: min(94vw, 1240px); text-align: center;
+      opacity: 0; pointer-events: none;
+      transition: opacity .55s cubic-bezier(.22,1,.36,1), transform .55s cubic-bezier(.22,1,.36,1);
     }
-    #hud b { color: var(--accent); font-weight: 600; }
+    body.world-entered:not(.hud-hidden) #hud {
+      opacity: 1;
+      transform: translate(-50%, 0);
+      pointer-events: auto;
+    }
+    body.hud-hidden #hud {
+      opacity: 0;
+      transform: translate(-50%, 10px);
+      pointer-events: none;
+    }
+    #hud b { color: rgba(247, 251, 255, 0.96); font-weight: 500; }
+    .hud-text { flex: 1 1 auto; }
+    #hud-close {
+      flex: 0 0 auto;
+      width: 22px; height: 22px; padding: 0;
+      display: grid; place-items: center;
+      border-radius: 50%; border: 1px solid rgba(226, 238, 252, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: rgba(220, 234, 250, 0.62);
+      font: 400 14px/1 var(--sans); cursor: pointer;
+      transition: background .18s ease, color .18s ease, border-color .18s ease, transform .18s ease;
+    }
+    #hud-close:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(240, 248, 255, 0.36);
+      color: #ffffff;
+    }
+    #hud-close:active { transform: scale(0.92); }
 
-    /* ================= boot / login screen ================= */
+    /* ================= minimalist top-right orbital menu ================= */
+    #corner-nav {
+      position: fixed; top: 16px; right: 16px; z-index: 30;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+      opacity: 0; transform: translateY(-6px); pointer-events: none;
+      transition: opacity .75s cubic-bezier(.22,1,.36,1) .35s, transform .75s cubic-bezier(.22,1,.36,1) .35s;
+    }
+    body.world-entered #corner-nav {
+      opacity: 1; transform: translateY(0); pointer-events: auto;
+    }
+    #menu-btn {
+      width: 38px; height: 38px; padding: 0;
+      display: grid; place-items: center;
+      border-radius: 50%;
+      background: transparent;
+      border: 1px solid transparent;
+      backdrop-filter: none; -webkit-backdrop-filter: none;
+      box-shadow: none;
+      opacity: 0.74;
+      cursor: pointer;
+      transition:
+        opacity .24s ease,
+        background .26s ease,
+        border-color .26s ease,
+        box-shadow .26s ease,
+        backdrop-filter .26s ease,
+        -webkit-backdrop-filter .26s ease,
+        transform .22s ease;
+    }
+    #menu-btn:hover, #corner-nav.open #menu-btn {
+      opacity: 1;
+      background: rgba(8, 13, 22, 0.42);
+      border-color: rgba(235, 244, 255, 0.24);
+      backdrop-filter: blur(12px) saturate(120%); -webkit-backdrop-filter: blur(12px) saturate(120%);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    #menu-btn:active { transform: scale(0.94); }
+    #menu-btn svg {
+      width: 24px; height: 24px; overflow: visible;
+      filter: drop-shadow(0 1px 4px rgba(4, 9, 18, 0.45));
+    }
+    #menu-btn .m-ring { fill: none; stroke: rgba(242, 248, 255, 0.42); stroke-width: 0.95; }
+    #menu-btn .m-orbit {
+      fill: none; stroke: rgba(242, 248, 255, 0.66); stroke-width: 0.9;
+      transform-origin: 24px 24px; transform: rotate(-20deg);
+      transition: transform .45s cubic-bezier(.22,1,.36,1);
+    }
+    #corner-nav.open #menu-btn .m-orbit { transform: rotate(22deg); }
+    #menu-btn .m-glint {
+      transform-origin: 24px 24px;
+      animation: bootSpin 12s linear infinite;
+    }
+    #menu-btn:hover .m-glint { animation-duration: 5.5s; }
+    #menu-btn .m-core {
+      fill: rgba(255, 242, 214, 0.94);
+      filter: drop-shadow(0 0 4px rgba(255, 232, 185, 0.72));
+    }
+
+    #corner-menu {
+      min-width: 174px; padding: 5px;
+      border-radius: 12px;
+      background: rgba(8, 13, 22, 0.62);
+      border: 1px solid rgba(226, 238, 252, 0.16);
+      backdrop-filter: blur(18px) saturate(130%); -webkit-backdrop-filter: blur(18px) saturate(130%);
+      box-shadow: 0 16px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+      opacity: 0; transform: translateY(-6px) scale(0.96); transform-origin: top right;
+      pointer-events: none;
+      transition: opacity .22s cubic-bezier(.22,1,.36,1), transform .24s cubic-bezier(.22,1,.36,1);
+    }
+    #corner-nav.open #corner-menu {
+      opacity: 1; transform: translateY(0) scale(1); pointer-events: auto;
+    }
+    #corner-menu button {
+      width: 100%; padding: 8px 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      border: 0; border-radius: 8px;
+      background: transparent; color: rgba(236, 244, 255, 0.88);
+      font: 400 12px/1.3 var(--sans); letter-spacing: .03em;
+      text-align: left; cursor: pointer;
+      transition: background .16s ease, color .16s ease;
+    }
+    #corner-menu button:hover {
+      background: rgba(255, 255, 255, 0.11);
+      color: #ffffff;
+    }
+
+    /* ================= minimalist progressive intro screen ================= */
     #boot {
       position: fixed; inset: 0; z-index: 100; overflow: hidden;
-      display: grid; grid-template-rows: auto 1fr auto; place-items: stretch;
-      background: radial-gradient(120% 90% at 50% 18%, #0b1726 0%, #060b13 45%, #03060a 100%);
-      color: var(--text); font-family: var(--sans);
-      transition: opacity .7s ease;
+      display: grid; place-items: center;
+      background:
+        radial-gradient(68% 58% at 50% 42%, #132339 0%, #09111e 54%, #04070d 100%);
+      backdrop-filter: blur(22px) saturate(115%);
+      -webkit-backdrop-filter: blur(22px) saturate(115%);
+      color: #edf3fa; font-family: var(--sans);
+      transition:
+        background 1.35s cubic-bezier(.22,1,.36,1),
+        backdrop-filter 1.15s cubic-bezier(.22,1,.36,1),
+        -webkit-backdrop-filter 1.15s cubic-bezier(.22,1,.36,1),
+        opacity 1.05s cubic-bezier(.22,1,.36,1);
     }
-    #boot.hide { opacity: 0; pointer-events: none; }
-    /* faint grid + scanlines + vignette overlays */
+    /* Soft luminous horizon breath behind the wordmark */
     #boot::before {
-      content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .5;
-      background-image:
-        linear-gradient(rgba(124,178,221,.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(124,178,221,.05) 1px, transparent 1px);
-      background-size: 46px 46px, 46px 46px;
-      mask-image: radial-gradient(120% 80% at 50% 40%, #000 30%, transparent 85%);
-      -webkit-mask-image: radial-gradient(120% 80% at 50% 40%, #000 30%, transparent 85%);
+      content: ""; position: absolute; inset: -18%; pointer-events: none;
+      background:
+        radial-gradient(38% 32% at 50% 46%, rgba(255, 224, 178, 0.11) 0%, rgba(142, 198, 238, 0.08) 42%, transparent 72%);
+      animation: bootBreath 8s ease-in-out infinite alternate;
+      transition: opacity 1.1s ease;
     }
-    #boot::after {
-      content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .35;
-      background: repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 1px, transparent 1px 3px);
-      animation: scan 7s linear infinite;
+    @keyframes bootBreath {
+      from { transform: scale(0.96) translateY(6px); opacity: 0.72; }
+      to   { transform: scale(1.06) translateY(-6px); opacity: 1; }
     }
-    @keyframes scan { from { background-position: 0 0; } to { background-position: 0 300px; } }
+    /* Once the 3D island has rendered its first frame, soften the veil into frosted glass */
+    #boot.is-ready {
+      background:
+        radial-gradient(66% 58% at 50% 46%, rgba(10, 17, 29, 0.30) 0%, rgba(6, 10, 18, 0.62) 100%);
+      backdrop-filter: blur(18px) saturate(118%);
+      -webkit-backdrop-filter: blur(18px) saturate(118%);
+    }
+    #boot.is-ready::before { opacity: 0.45; }
+    #boot.hide {
+      opacity: 0; pointer-events: none;
+      backdrop-filter: blur(0px) saturate(100%);
+      -webkit-backdrop-filter: blur(0px) saturate(100%);
+    }
 
-    .boot-strip {
-      position: relative; z-index: 2; display: flex; align-items: center; gap: 16px;
-      padding: 0 22px; height: 40px;
-      font: 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim);
-      border-bottom: 1px solid var(--line);
-    }
-    .boot-strip.bottom { border-bottom: 0; border-top: 1px solid var(--line); justify-content: space-between; }
-    .boot-strip .sep { flex: 1; }
-    .boot-strip b { color: var(--accent); font-weight: 600; }
-
-    .boot-core {
-      position: relative; z-index: 2; align-self: center; justify-self: center;
-      width: min(440px, 88vw); padding: 34px 38px 30px;
-      background: linear-gradient(160deg, rgba(12,20,31,.78), rgba(6,10,16,.85));
-      border: 1px solid var(--line);
-      box-shadow: 0 30px 80px rgba(0,0,0,.6), inset 0 1px 0 rgba(160,200,235,.10);
-      backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    .boot-stage {
+      position: relative; z-index: 2;
+      display: flex; flex-direction: column; align-items: center;
+      width: min(360px, 84vw);
       text-align: center;
+      transition: opacity .52s cubic-bezier(.22,1,.36,1), transform .62s cubic-bezier(.22,1,.36,1);
     }
-    /* corner brackets on the auth panel (all four) */
-    .boot-core span.cnr { position: absolute; width: 18px; height: 18px; pointer-events: none; }
-    .boot-core span.tl { left: -1px; top: -1px; border-left: 1px solid var(--accent); border-top: 1px solid var(--accent); }
-    .boot-core span.tr { right: -1px; top: -1px; border-right: 1px solid var(--accent); border-top: 1px solid var(--accent); }
-    .boot-core span.bl { left: -1px; bottom: -1px; border-left: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
-    .boot-core span.br { right: -1px; bottom: -1px; border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
-
-
-    .boot-title { font: 600 26px var(--sans); letter-spacing: .42em; color: var(--bright); margin: 0 0 6px; text-indent: .42em; }
-    .boot-sub { font: 10.5px var(--mono); letter-spacing: .26em; text-transform: uppercase; color: var(--accent); margin-bottom: 22px; }
-
-    .boot-field {
-      display: flex; align-items: center; gap: 10px; margin: 0 0 10px;
-      border: 1px solid var(--line); background: rgba(6,11,18,.6); padding: 9px 12px;
-      text-align: left;
+    #boot.hide .boot-stage {
+      opacity: 0;
+      transform: translateY(-16px) scale(0.985);
     }
-    .boot-field label { font: 9.5px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
-    .boot-field input {
-      flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--accent-2);
-      font: 12px var(--mono); letter-spacing: .14em;
-    }
-    .boot-field input::placeholder { color: #3f4f60; font-style: italic; opacity: 1; }
-    .boot-field .static { flex: 1; text-align: right; font: 600 12px var(--mono); letter-spacing: .14em; color: var(--accent-2); }
 
-    .boot-log { list-style: none; margin: 16px 0 20px; padding: 0; text-align: left; }
-    .boot-log li {
-      font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim);
-      padding: 3px 0; opacity: 0; transform: translateX(-4px);
-      animation: logIn .4s ease forwards;
+    /* Minimal celestial horizon emblem */
+    .boot-emblem {
+      width: 48px; height: 48px; margin-bottom: 24px;
+      opacity: 0; transform: scale(0.88);
+      animation: bootEmblemIn 1.1s cubic-bezier(.22,1,.36,1) .08s forwards;
     }
-    .boot-log li::before { content: "› "; color: var(--accent); }
-    .boot-log li.ok::after { content: " ✓"; color: #6fd08a; }
-    .boot-log li:nth-child(1){animation-delay:.2s} .boot-log li:nth-child(2){animation-delay:.7s}
-    .boot-log li:nth-child(3){animation-delay:1.2s} .boot-log li:nth-child(4){animation-delay:1.7s}
-    .boot-log li:nth-child(5){animation-delay:2.2s}
-    @keyframes logIn { to { opacity: 1; transform: none; } }
+    .boot-emblem svg { width: 100%; height: 100%; overflow: visible; }
+    .boot-emblem .ring-outer {
+      fill: none; stroke: rgba(235, 244, 255, 0.24); stroke-width: 0.8;
+    }
+    .boot-emblem .ring-orbit {
+      fill: none; stroke: rgba(235, 244, 255, 0.42); stroke-width: 0.75;
+      transform-origin: 24px 24px;
+      animation: bootOrbitTilt 18s linear infinite;
+    }
+    .boot-emblem .ring-core {
+      fill: rgba(255, 242, 214, 0.92);
+      filter: drop-shadow(0 0 6px rgba(255, 232, 185, 0.75));
+      transition: transform .8s cubic-bezier(.22,1,.36,1), opacity .8s ease;
+      transform-origin: 24px 24px;
+    }
+    .boot-emblem .ring-glint {
+      transform-origin: 24px 24px;
+      animation: bootSpin 5.4s linear infinite;
+      transition: opacity .8s ease;
+    }
+    #boot.is-ready .boot-emblem .ring-glint {
+      animation-duration: 14s;
+      opacity: 0.65;
+    }
+    #boot.is-ready .boot-emblem .ring-core {
+      transform: scale(1.18);
+    }
+    @keyframes bootEmblemIn { to { opacity: 1; transform: scale(1); } }
+    @keyframes bootSpin { to { transform: rotate(360deg); } }
+    @keyframes bootOrbitTilt {
+      0%   { transform: rotate(-22deg); }
+      50%  { transform: rotate(-16deg); }
+      100% { transform: rotate(-22deg); }
+    }
+
+    .boot-title {
+      margin: 0;
+      font: 300 clamp(22px, 3.6vw, 32px)/1.15 var(--sans);
+      letter-spacing: .56em; text-indent: .56em;
+      color: rgba(246, 250, 255, 0.96);
+      text-shadow: 0 2px 26px rgba(170, 214, 255, 0.18);
+      opacity: 0; transform: translateY(10px);
+      animation: bootTitleIn 1.15s cubic-bezier(.22,1,.36,1) .24s forwards;
+    }
+    @keyframes bootTitleIn {
+      to { opacity: 1; transform: translateY(0); letter-spacing: .48em; text-indent: .48em; }
+    }
+
+    .boot-tagline {
+      margin-top: 12px;
+      font: 400 11px/1.4 var(--sans); letter-spacing: .24em; text-indent: .24em;
+      text-transform: uppercase;
+      color: rgba(220, 234, 248, 0.62);
+      text-shadow: 0 1px 14px rgba(4, 9, 18, 0.45);
+      opacity: 0; transform: translateY(8px);
+      animation: bootFadeUp .95s cubic-bezier(.22,1,.36,1) .46s forwards;
+      transition: color .8s ease;
+    }
+    #boot.is-ready .boot-tagline { color: rgba(236, 245, 255, 0.82); }
+    @keyframes bootFadeUp { to { opacity: 1; transform: translateY(0); } }
+
+    /* Progressive loading hairline & calm cross-fading status */
+    .boot-progress-wrap {
+      margin-top: 34px; width: 184px;
+      display: flex; flex-direction: column; align-items: center; gap: 11px;
+      opacity: 0; transform: translateY(6px);
+      animation: bootFadeUp .9s cubic-bezier(.22,1,.36,1) .64s forwards;
+      transition: opacity .55s ease, transform .55s ease, max-height .65s cubic-bezier(.22,1,.36,1), margin .65s cubic-bezier(.22,1,.36,1);
+      max-height: 52px; overflow: visible;
+    }
+    #boot.is-ready .boot-progress-wrap {
+      opacity: 0 !important;
+      transform: translateY(-6px);
+      max-height: 0;
+      margin-top: 0;
+      pointer-events: none;
+    }
+    .boot-rail {
+      position: relative; width: 100%; height: 1px;
+      background: rgba(220, 234, 250, 0.14);
+      border-radius: 999px; overflow: visible;
+    }
+    .boot-rail-fill {
+      position: relative; height: 100%; width: 8%;
+      background: linear-gradient(90deg, rgba(180, 214, 248, 0.25), rgba(248, 250, 255, 0.92));
+      border-radius: 999px;
+      transition: width .7s cubic-bezier(.22,1,.36,1);
+    }
+    .boot-rail-fill::after {
+      content: ""; position: absolute; right: -2px; top: 50%;
+      width: 5px; height: 5px; border-radius: 50%;
+      transform: translateY(-50%);
+      background: #fff6e4;
+      box-shadow: 0 0 12px 2px rgba(255, 236, 198, 0.85);
+    }
+    .boot-status {
+      font: 400 11px/1.3 var(--sans); letter-spacing: .14em;
+      color: rgba(206, 222, 240, 0.62);
+      min-height: 15px;
+      transition: opacity .28s ease, transform .28s ease;
+    }
+    .boot-status.swap { opacity: 0; transform: translateY(3px); }
+
+    /* Progressive entry controls: emerge gracefully only once the world is ready */
+    .boot-actions {
+      display: flex; flex-direction: column; align-items: center; gap: 18px;
+      width: 100%; margin-top: 0;
+      max-height: 0; opacity: 0; overflow: hidden;
+      pointer-events: none;
+      transition: max-height .8s cubic-bezier(.22,1,.36,1) .14s, margin-top .8s cubic-bezier(.22,1,.36,1) .14s, opacity .75s ease .18s;
+    }
+    #boot.is-ready .boot-actions {
+      max-height: 180px; margin-top: 32px; opacity: 1;
+      pointer-events: auto; overflow: visible;
+    }
+
+    .boot-name-wrap {
+      width: 204px;
+      opacity: 0; transform: translateY(10px);
+      transition: opacity .75s cubic-bezier(.22,1,.36,1) .2s, transform .75s cubic-bezier(.22,1,.36,1) .2s;
+    }
+    #boot.is-ready .boot-name-wrap { opacity: 1; transform: translateY(0); }
+    #boot-operator {
+      width: 100%; box-sizing: border-box;
+      padding: 6px 4px 8px;
+      background: transparent; border: 0;
+      border-bottom: 1px solid rgba(238, 246, 255, 0.28);
+      outline: none; text-align: center;
+      color: rgba(248, 252, 255, 0.96);
+      text-shadow: 0 1px 12px rgba(4, 9, 18, 0.42);
+      font: 400 13px/1.4 var(--sans); letter-spacing: .12em;
+      transition: border-color .28s ease, color .28s ease;
+    }
+    #boot-operator::placeholder {
+      color: rgba(232, 242, 255, 0.62); letter-spacing: .14em; font-weight: 300;
+    }
+    #boot-operator:focus {
+      border-bottom-color: rgba(248, 252, 255, 0.80);
+    }
 
     #boot-enter {
-      width: 100%; padding: 13px 0; cursor: pointer;
-      font: 600 12px var(--sans); letter-spacing: .26em; text-transform: uppercase;
-      color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent);
-      box-shadow: 0 0 18px rgba(124,178,221,.2), inset 0 0 18px rgba(124,178,221,.06);
-      transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+      min-width: 148px; padding: 11px 32px; cursor: pointer;
+      border-radius: 999px;
+      font: 400 11.5px/1 var(--sans); letter-spacing: .32em; text-indent: .32em;
+      text-transform: uppercase;
+      color: rgba(248, 252, 255, 0.95);
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(244, 249, 255, 0.34);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      opacity: 0; transform: translateY(12px);
+      transition:
+        opacity .8s cubic-bezier(.22,1,.36,1) .34s,
+        transform .8s cubic-bezier(.22,1,.36,1) .34s,
+        background .24s ease, border-color .24s ease, box-shadow .24s ease, color .24s ease;
     }
-    #boot-enter:hover:not(:disabled) { background: rgba(124,178,221,.26); color: #fff; box-shadow: 0 0 26px rgba(124,178,221,.4); }
-    #boot-enter:disabled { color: var(--dim); border-color: var(--line); background: rgba(8,13,20,.5); cursor: progress;
-      box-shadow: none; animation: pulse 1.6s ease-in-out infinite; }
-    @keyframes pulse { 0%,100% { opacity: .6; } 50% { opacity: 1; } }
+    #boot.is-ready #boot-enter { opacity: 1; transform: translateY(0); }
+    #boot-enter:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.20);
+      border-color: rgba(255, 255, 255, 0.68);
+      color: #ffffff;
+      box-shadow: 0 10px 36px rgba(0, 0, 0, 0.28), 0 0 28px rgba(215, 236, 255, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+      transform: translateY(-1px);
+    }
+    #boot-enter:active:not(:disabled) { transform: translateY(0) scale(0.985); }
+    #boot-enter:disabled { cursor: default; }
+
+    .boot-hint {
+      font: 400 10px/1 var(--sans); letter-spacing: .16em;
+      color: rgba(230, 241, 255, 0.62);
+      text-shadow: 0 1px 12px rgba(4, 9, 18, 0.48);
+      opacity: 0; transform: translateY(6px);
+      transition: opacity .85s ease .5s, transform .85s cubic-bezier(.22,1,.36,1) .5s;
+    }
+    #boot.is-ready .boot-hint { opacity: 1; transform: translateY(0); }
 
     /* Mobile movement tools: shown on touch/coarse-pointer devices. */
     #mobile-controls {
@@ -653,22 +913,9 @@
     .mobile-btn.up { left: 0; top: 42px; }
     .mobile-btn.down { left: 0; bottom: 12px; }
     .mobile-btn:active, .mobile-btn.active { background: rgba(124,178,221,.36); border-color: rgba(220,242,255,.85); }
-    @media (hover: none), (pointer: coarse), (max-width: 820px) {
+    @media (hover: none) and (pointer: coarse) {
       #mobile-controls { display: block; }
       #hud { display: none; }
-      #topbar {
-        z-index: 18; height: auto; min-height: 36px; padding: 7px 10px 12px;
-        gap: 8px 10px; flex-wrap: wrap; align-content: flex-start;
-        font-size: 9px; letter-spacing: .08em;
-        background: linear-gradient(180deg, rgba(4,7,12,.98) 0%, rgba(4,7,12,.94) 82%, rgba(4,7,12,0) 100%);
-      }
-      #topbar .wm { letter-spacing: .18em; }
-      #topbar .sep { display: none; }
-      #topbar .topbar-perf {
-        padding: 3px 7px; border: 1px solid rgba(124,178,221,.32);
-        background: rgba(124,178,221,.10); border-radius: 2px;
-      }
-      #topbar .topbar-btn { display: none; }
     }
     @media (orientation: landscape) and (max-height: 520px) {
       .mobile-joystick { width: 116px; height: 116px; bottom: max(12px, env(safe-area-inset-bottom)); }
@@ -684,54 +931,13 @@
       #hud { display: none; }
     }
 
-    /* Mobile-friendly login / boot screen. */
+    /* Mobile-friendly minimalist intro screen. */
     @media (max-width: 640px), (max-height: 520px) {
-      #boot {
-        grid-template-rows: auto minmax(0, 1fr) auto;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-      }
-      .boot-strip {
-        height: auto; min-height: 34px; padding: 8px max(12px, env(safe-area-inset-left)) 8px max(12px, env(safe-area-inset-left));
-        gap: 9px; flex-wrap: wrap; font-size: 9px; letter-spacing: .11em;
-      }
-      .boot-strip.bottom { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
-      .boot-strip .sep { display: none; }
-      .boot-core {
-        align-self: center;
-        width: min(420px, calc(100vw - 28px));
-        box-sizing: border-box;
-        padding: 24px 18px 20px;
-        margin: 12px 0;
-      }
-      .boot-title { font-size: clamp(20px, 8vw, 26px); letter-spacing: .22em; text-indent: .22em; }
-      .boot-sub { font-size: 9.5px; letter-spacing: .16em; margin-bottom: 18px; }
-      .boot-field {
-        flex-direction: column; align-items: stretch; gap: 6px;
-        padding: 10px 11px;
-      }
-      .boot-field label { font-size: 9px; }
-      .boot-field input, .boot-field .static {
-        text-align: left; font-size: 16px; letter-spacing: .08em; min-height: 24px;
-      }
-      .boot-log { margin: 12px 0 16px; }
-      .boot-log li { font-size: 9px; line-height: 1.45; }
-      #boot-enter { padding: 14px 0; font-size: 11px; letter-spacing: .18em; }
-    }
-    @media (orientation: landscape) and (max-height: 520px) {
-      #boot { grid-template-rows: 1fr; }
-      .boot-strip { display: none; }
-      .boot-core {
-        width: min(520px, calc(100vw - 32px));
-        padding: 18px 22px 16px;
-        margin: 10px auto;
-      }
-      .boot-title { font-size: 21px; margin-bottom: 4px; }
-      .boot-sub { margin-bottom: 12px; }
-      .boot-field { flex-direction: row; align-items: center; padding: 8px 10px; }
-      .boot-field input, .boot-field .static { font-size: 16px; }
-      .boot-log { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; margin: 10px 0 12px; }
-      #boot-enter { padding: 11px 0; }
+      .boot-emblem { width: 40px; height: 40px; margin-bottom: 18px; }
+      .boot-title { font-size: clamp(20px, 7.5vw, 26px); letter-spacing: .34em; text-indent: .34em; }
+      .boot-tagline { font-size: 10px; letter-spacing: .18em; }
+      #boot-operator { font-size: 16px; }
+      #boot-enter { padding: 12px 28px; }
     }
   </style>
 
@@ -755,22 +961,29 @@
   </script>
 </head>
 <body>
-  <!-- in-world top status strip -->
-  <div id="topbar">
-    <span class="wm">METAVERSE</span>
-    <span>VER 0.1.0</span>
-    <span class="topbar-perf">GPU <b id="topbar-renderer">WEBGPU</b> · FPS <b id="topbar-fps">--</b></span>
-    <span class="sep"></span>
-    <span>SRVC <b id="topbar-peers">1 ONLINE</b></span>
-    <span>SYS TIME <b data-clock>--:--:--</b></span>
-    <span id="topbar-conn" class="conn-status offline"><span class="dot">●</span> <span id="topbar-conn-text">LOCAL</span></span>
-    <button id="connect-btn" class="topbar-btn" type="button">Connect</button>
+  <div id="corner-nav">
+    <button id="menu-btn" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" title="Menu">
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle class="m-ring" cx="24" cy="24" r="17" />
+        <ellipse class="m-orbit" cx="24" cy="24" rx="22" ry="7.2" />
+        <g class="m-glint">
+          <circle cx="41" cy="24" r="1.7" fill="#eef6ff" opacity="0.95" />
+        </g>
+        <circle class="m-core" cx="24" cy="24" r="2.4" />
+      </svg>
+    </button>
+    <div id="corner-menu" role="menu">
+      <button id="menu-toggle-hud" type="button" role="menuitem">Hide Control Help</button>
+    </div>
   </div>
 
   <div id="hud">
-    <b>WASD</b> move · <b>Shift</b> run · <b>E</b> jump (hold to fly) · <b>X</b> crouch · <b>C</b> descend ·
-    drag to orbit · <b>Alt-click</b> focus camera · <b>right-click</b> block / avatar to edit · <b>Esc</b> recenter / exit
-    <br><b>Gamepad</b> L-stick move/turn · R-stick camera · <b>R3</b> recenter · <b>A</b> jump (hold to fly) · <b>B</b> crouch · <b>Y</b> toggle fly · <b>RB</b> run
+    <div class="hud-text">
+      <b>WASD</b> move · <b>Shift</b> run · <b>E</b> jump (hold to fly into space) · <b>X</b> crouch · <b>C</b> descend ·
+      drag to orbit · <b>Alt-click</b> focus · <b>Esc</b> recenter
+      <br><b>Gamepad</b> L-stick move/turn · R-stick camera · <b>R3</b> recenter · <b>A</b> jump (hold to fly) · <b>B</b> crouch · <b>Y</b> toggle fly · <b>RB</b> run
+    </div>
+    <button id="hud-close" type="button" aria-label="Hide control help" title="Hide control help">×</button>
   </div>
 
   <div id="mobile-controls" aria-label="Mobile avatar movement controls">
@@ -785,113 +998,150 @@
     </div>
   </div>
 
-  <!-- BVH / IK animation editor timeline (shown only in body.bvh-mode) -->
-  <div id="timeline" aria-label="Animation editor timeline">
-    <button id="tl-play" type="button" title="Play / pause (Space)">▶</button>
-    <div id="tl-track">
-      <div id="tl-ruler"></div>
-      <div id="tl-keys"></div>
-      <div id="tl-playhead"></div>
-    </div>
-    <span id="tl-time">0.00 / 4.0s</span>
-    <div class="tl-sep"></div>
-    <span id="tl-selected" title="What the gizmo is currently controlling">Nothing selected</span>
-    <div class="tl-sep"></div>
-    <button id="tl-key" type="button" title="Add / update keyframe at the playhead (all bones)">⏺ Key</button>
-    <button id="tl-keymoved" type="button" title="Keyframe only the bones moved from rest (sparse)">⏺ Key moved</button>
-    <button id="tl-delkey" type="button" title="Delete the keyframe at the playhead (Del)">Delete</button>
-    <button id="tl-undo" type="button" title="Undo (Ctrl+Z)" disabled>↺</button>
-    <button id="tl-redo" type="button" title="Redo (Ctrl+Shift+Z)" disabled>↻</button>
-    <div class="tl-sep"></div>
-    <button id="tl-gizmo-rot" type="button" class="active" title="Rotate: turn a joint, or aim the selected IK hand/foot">Rotate</button>
-    <button id="tl-gizmo-move" type="button" title="Move: reposition the hip, or IK-place a wrist/ankle">Move</button>
-    <label title="IK on: green markers place the hand/foot; orange poles aim the elbow/knee"><input type="checkbox" id="tl-ik" checked /> IK</label>
-    <label title="Keep joint rotations within anatomically safe ranges"><input type="checkbox" id="tl-limits" checked /> Limits</label>
-    <button id="tl-pin" type="button" title="Pin the selected hand/foot in place — it stays planted when you move the hip">📌 Pin</button>
-    <button id="tl-head" type="button" title="Head aim — drag a target the neck + head turn to face">👁 Head</button>
-    <label title="Animation length in seconds">Length <input id="tl-duration" type="number" min="0.5" max="60" step="0.5" value="4" />s</label>
-    <div class="tl-sep"></div>
-    <button id="tl-save" type="button" title="Download as .bvh">💾 Save BVH</button>
-    <button id="tl-exit" type="button" title="Leave the animation editor">Exit</button>
-  </div>
-
-  <div id="status"></div>
-
-  <!-- boot / login screen -->
-  <div id="boot">
-    <div class="boot-strip top">
-      <span>METAVERSE</span><span>SECURE TERMINAL</span>
-      <span class="sep"></span>
-      <span>NODE <b id="boot-node">—</b></span><span>SYS TIME <b data-clock>--:--:--</b></span>
-    </div>
-
-    <div class="boot-core">
-      <span class="cnr tl"></span><span class="cnr tr"></span><span class="cnr bl"></span><span class="cnr br"></span>
+  <!-- minimalist progressive intro screen -->
+  <div id="boot" role="dialog" aria-label="Entering Metaverse">
+    <div class="boot-stage">
+      <div class="boot-emblem" aria-hidden="true">
+        <svg viewBox="0 0 48 48">
+          <circle class="ring-outer" cx="24" cy="24" r="17" />
+          <ellipse class="ring-orbit" cx="24" cy="24" rx="22" ry="7.2" />
+          <g class="ring-glint">
+            <circle cx="41" cy="24" r="1.45" fill="#eaf4ff" opacity="0.92" />
+          </g>
+          <circle class="ring-core" cx="24" cy="24" r="2.2" />
+        </svg>
+      </div>
 
       <h1 class="boot-title">METAVERSE</h1>
-      <div class="boot-sub">Build · Sculpt · Inhabit</div>
+      <div class="boot-tagline">Island · Sky · Orbit</div>
 
-      <div class="boot-field">
-        <label>Name</label>
-        <input id="boot-operator" placeholder="Prometheus" spellcheck="false" autocomplete="off" />
-      </div>
-      <div class="boot-field">
-        <label>Connection Site</label>
-        <span class="static">Local</span>
+      <div class="boot-progress-wrap">
+        <div class="boot-rail"><div class="boot-rail-fill" id="boot-rail-fill"></div></div>
+        <div class="boot-status" id="boot-status">Preparing world</div>
       </div>
 
-      <ul class="boot-log">
-        <li class="ok">Subspace link established</li>
-        <li class="ok">Archive index mounted</li>
-        <li class="ok">Cognitive core warm</li>
-        <li class="ok">Holocene interface ready</li>
-        <li id="boot-world">Loading world geometry…</li>
-      </ul>
-
-      <button id="boot-enter" disabled>Initializing…</button>
-    </div>
-
-    <div class="boot-strip bottom">
-      <span>ENCRYPTED CHANNEL · AES-512</span>
-      <span>PING <b>0.3 MS</b></span>
+      <div class="boot-actions">
+        <div class="boot-name-wrap">
+          <input id="boot-operator" placeholder="Your name" aria-label="Display name" spellcheck="false" autocomplete="off" />
+        </div>
+        <button id="boot-enter" disabled>Enter</button>
+        <div class="boot-hint">Press Enter to begin</div>
+      </div>
     </div>
   </div>
 
-  <!-- Boot-screen chrome: live clocks + ENTER handoff (runs immediately, before
-       the heavy world module finishes loading). -->
+  <!-- Minimal progressive boot choreography (runs immediately before world modules load) -->
   <script>
     (function () {
-      const pad = (n) => String(n).padStart(2, '0');
-      const tick = () => {
-        const t = new Date();
-        const s = `${pad(t.getHours())}:${pad(t.getMinutes())}:${pad(t.getSeconds())}`;
-        document.querySelectorAll('[data-clock]').forEach((el) => { el.textContent = s; });
-      };
-      tick(); setInterval(tick, 1000);
-
-      // Show the real page origin as the connected node.
-      const node = document.getElementById('boot-node');
-      if (node) node.textContent = (location.origin && location.origin !== 'null') ? location.origin : 'LOCAL';
-
       const boot = document.getElementById('boot');
       const enter = document.getElementById('boot-enter');
-      const dismiss = () => {
-        if (enter.disabled) return;
-        window.__finalizeBootName?.();
-        boot.classList.add('hide');
-        setTimeout(() => boot.remove(), 800);
-      };
-      enter.addEventListener('click', dismiss);
-      document.getElementById('boot-operator')?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') dismiss();
-      });
+      const fill = document.getElementById('boot-rail-fill');
+      const status = document.getElementById('boot-status');
+      const bootStartTime = performance.now();
+      const MIN_CHOREO_MS = 1150;
+      let currentPct = 8;
+      let swapTimer = null;
+      let readyQueued = false;
+      let dismissed = false;
 
-      // The world module calls this once everything has loaded.
+      window.__bootProgress = (fraction, label) => {
+        const pct = Math.max(currentPct, Math.min(100, Math.round((fraction || 0) * 100)));
+        currentPct = pct;
+        if (fill) fill.style.width = `${pct}%`;
+        if (status && typeof label === 'string' && label && status.textContent !== label) {
+          clearTimeout(swapTimer);
+          status.classList.add('swap');
+          swapTimer = setTimeout(() => {
+            status.textContent = label;
+            status.classList.remove('swap');
+          }, 160);
+        }
+      };
+
+      const dismiss = () => {
+        if (dismissed || enter.disabled) return;
+        dismissed = true;
+        window.removeEventListener('keydown', onKeyDown);
+        window.__finalizeBootName?.();
+        document.body.classList.add('world-entered');
+        boot.classList.add('hide');
+        setTimeout(() => boot.remove(), 1150);
+      };
+
+      const nameInput = document.getElementById('boot-operator');
+      nameInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !enter.disabled) {
+          e.preventDefault();
+          dismiss();
+          return;
+        }
+        e.stopPropagation();
+      });
+      nameInput?.addEventListener('keyup', (e) => e.stopPropagation());
+
+      const onKeyDown = (e) => {
+        if (e.key === 'Enter' && !enter.disabled) dismiss();
+      };
+
+      enter.addEventListener('click', dismiss);
+      window.addEventListener('keydown', onKeyDown);
+
+      // Minimalist top-right orbital menu + persistent Control Help toggle
+      const HUD_STORAGE_KEY = 'metaverse.hudHidden';
+      const cornerNav = document.getElementById('corner-nav');
+      const menuBtn = document.getElementById('menu-btn');
+      const menuToggleHud = document.getElementById('menu-toggle-hud');
+      const hudClose = document.getElementById('hud-close');
+
+      const readHudHidden = () => {
+        try { return localStorage.getItem(HUD_STORAGE_KEY) === '1'; } catch { return false; }
+      };
+      const setHudHidden = (hidden) => {
+        document.body.classList.toggle('hud-hidden', Boolean(hidden));
+        try { localStorage.setItem(HUD_STORAGE_KEY, hidden ? '1' : '0'); } catch { /* ignore */ }
+        if (menuToggleHud) {
+          menuToggleHud.textContent = hidden ? 'Show Control Help' : 'Hide Control Help';
+        }
+      };
+      const setMenuOpen = (open) => {
+        if (!cornerNav || !menuBtn) return;
+        cornerNav.classList.toggle('open', Boolean(open));
+        menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+
+      setHudHidden(readHudHidden());
+
+      menuBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setMenuOpen(!cornerNav?.classList.contains('open'));
+      });
+      menuToggleHud?.addEventListener('click', () => {
+        setHudHidden(!document.body.classList.contains('hud-hidden'));
+        setMenuOpen(false);
+      });
+      hudClose?.addEventListener('click', () => setHudHidden(true));
+      document.addEventListener('pointerdown', (e) => {
+        if (cornerNav?.classList.contains('open') && !cornerNav.contains(e.target)) {
+          setMenuOpen(false);
+        }
+      });
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && cornerNav?.classList.contains('open')) {
+          setMenuOpen(false);
+          e.stopImmediatePropagation();
+        }
+      }, true);
+
+      // Called once the first live 3D frame has painted behind the veil.
       window.__bootReady = () => {
-        const w = document.getElementById('boot-world');
-        if (w) { w.textContent = 'World geometry resolved'; w.classList.add('ok'); }
-        enter.disabled = false;
-        enter.textContent = 'Enter ▸';
+        if (readyQueued) return;
+        readyQueued = true;
+        window.__bootProgress(1.0);
+        const remaining = Math.max(0, MIN_CHOREO_MS - (performance.now() - bootStartTime));
+        setTimeout(() => {
+          enter.disabled = false;
+          requestAnimationFrame(() => boot.classList.add('is-ready'));
+        }, remaining);
       };
     })();
   </script>
@@ -905,7 +1155,7 @@
     import { outline } from 'three/addons/tsl/display/OutlineNode.js';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-    import { Avatar } from 'metaverse-avatar';
+    import { Avatar, SLIDERS, SEX_PRESETS } from 'metaverse-avatar';
     import {
       TerrainRegion, loadPBRTextureSet,
       DEFAULT_TEXTURE_HEIGHTS, DEFAULT_TEXTURE_BLEND_WIDTH,
@@ -913,15 +1163,15 @@
     import { createAtmosphereSky, CloudSkyLayer, Precipitation } from 'metaverse-sky';
     import { PlayerController } from './playerController.js';
     import { BlockSummoner } from './blocks.js';
-    import { WorldEditor } from './worldEditor.js';
-    import { AvatarEditor } from './avatarEditor.js';
-    import { AnimEditor } from './animEditor.js';
+    import { PrimitiveBuilder } from './primitives.js';
     import { CelestialBodies } from 'metaverse-celestial';
     import { MultiplayerManager } from './multiplayer.js';
     import { WorldIO } from './worldIO.js';
     import { VegetationLayer, createVegetationPointsFromHeightMap } from 'metaverse-vegetation';
     import { resolveAgentName } from './agentName.js';
     import { installMetaverseWebMCP } from './webmcp.js';
+    import { createAtomicPlatform } from './atomicPlatform.js';
+    import { createBeachPalms } from './beachPalms.js';
 
     // Local assets from in-repo packages (mesh parts, skin textures, terrain
     // layer PNGs, sky precipitation sprites).
@@ -1029,6 +1279,7 @@
     // is not wired up here.
     const renderer = new THREE.WebGPURenderer({ antialias: true, powerPreference: 'high-performance' });
     await renderer.init();
+    window.__bootProgress?.(0.18, 'Atmosphere & sky');
     renderer.xr.enabled = true;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(innerWidth, innerHeight);
@@ -1086,14 +1337,22 @@
     const camera = new THREE.PerspectiveCamera(44, innerWidth / innerHeight, 0.25, 1500);
     camera.position.set(40, 40, 60);
 
-    // Depth of field via WebGPU TSL post-processing (foreground-safe premultiplied far-field DOF).
-    // Tuned like an outdoor 35mm cinema prime (f/5.6): keeps avatar, foliage, and volumetric clouds
-    // crisp while adding subtle, realistic depth separation on distant horizons.
-    const dofState = { enabled: true, autoFocus: true };
-    const dofFocusDistance = uniform(20);  // world units along the look direction
-    const dofFocusRange = uniform(85);     // wide natural landscape depth of field
-    const dofBokehScale = uniform(1.25);   // subtle optical softening without turning clouds to soup
-    // Keep a back-compat shape for the debug handle / old references.
+    // AAA Camera-Driven Physical Thin-Lens Depth of Field (35mm Full-Frame standard).
+    // Computes physical signed Circle of Confusion from live `camera.fov`, spring-damped
+    // axial focus pull, and dynamic f-stop (portrait f/1.9 -> 3rd-person f/2.6 -> scenic f/4.8
+    // -> aerial/flying hyperfocal f/11.0), keeping gameplay mid-ground crisp while portraits
+    // bloom into shallow bokeh and distant mountain horizons softly fall off.
+    const dofState = {
+      enabled: true,
+      autoFocus: true,
+      fStop: 2.6,            // live effective f-stop (auto-modulated unless manualFStop is set)
+      manualFStop: null,     // optional fixed aperture override via WebMCP
+      focusInitialized: false,
+    };
+    const dofFocusDistance = uniform(4.2); // spring-smoothed axial focus plane (meters)
+    const dofFocusRange = uniform(11);     // artistic depth-separation multiplier (11 = neutral 1.0x)
+    const dofBokehScale = uniform(2.2);    // natural AAA 35mm bokeh blur radius
+    const dofCocScale = uniform(0.58);     // physical thin-lens CoC factor updated per frame
     const dofPass = {
       get enabled() { return dofState.enabled; },
       set enabled(v) { dofState.enabled = v; },
@@ -1114,29 +1373,40 @@
     );
     const sceneColorNode = vec4(safeRgb, rawSceneColor.a);
 
-    // Foreground-safe, energy-conserving TSL Depth of Field:
-    //   1) Keeps a genuine sharp in-focus zone (0.55x .. 1.85x focusRange) so the avatar
-    //      and all near/midground foliage stay 100% crisp with CoC === 0 (zero aliased
-    //      depth-edge sparkles around grass/plants!).
-    //   2) Premultiplies the Gaussian blur by farCoC so sharp foreground blades NEVER
-    //      bleed into or pick up bright halos from the distant blurred background.
-    const dofBlurAmount = dofBokehScale.mul(0.32);
+    // Physical Thin-Lens TSL Depth of Field:
+    //   1) Signed CoC = cocScale * (viewZ - focusDist) / viewZ
+    //   2) Deadzone around focal plane keeps the avatar, glasses, hair & immediate footing 100% tack-sharp.
+    //   3) Karis luminance weighting + premultiplied far-field Gaussian prevents bright highlight
+    //      sparkling and guarantees zero foreground edge bleed onto blurred backgrounds.
+    //   4) Gentle near-field gather softens foreground objects passing right in front of the lens.
+    const dofFarRadius = dofBokehScale.mul(0.58);
+    const dofNearRadius = dofBokehScale.mul(0.38);
     const rawViewDist = scenePass.getViewZNode().negate();
     const dofViewDist = rawViewDist.greaterThanEqual(float(0.0)).select(
       min(rawViewDist, float(2000.0)),
       float(0.0),
     );
-    const dofDistPastFocus = max(float(0.0), dofViewDist.sub(dofFocusDistance));
-    const dofFarCoC = smoothstep(
-      max(dofFocusRange.mul(0.55), float(2.0)),
-      max(dofFocusRange.mul(1.85), float(6.0)),
-      dofDistPastFocus,
-    ).mul(saturate(dofBokehScale.div(2.5)));
-    const dofPremul = vec4(sceneColorNode.rgb.mul(dofFarCoC), dofFarCoC);
-    const dofBlurredPremul = gaussianBlur(dofPremul, dofBlurAmount, 3);
-    const dofBlurredRgb = dofBlurredPremul.rgb.div(max(dofBlurredPremul.a, float(0.0001)));
-    const dofBlend = dofFarCoC.mul(smoothstep(float(0.02), float(0.25), dofBlurredPremul.a));
-    const dofNode = vec4(mix(sceneColorNode.rgb, dofBlurredRgb, dofBlend), sceneColorNode.a);
+    const dofSignedCoC = dofCocScale.mul(dofViewDist.sub(dofFocusDistance)).div(max(dofViewDist, float(0.35)));
+    // AAA 35mm deadzone (0.35): keeps avatar, footing, beach & nearby landmarks (~4m..15m) razor sharp!
+    const dofFarCoC = smoothstep(float(0.35), float(1.0), max(float(0.0), dofSignedCoC));
+    const dofNearCoC = smoothstep(float(0.45), float(1.25), max(float(0.0), dofSignedCoC.negate())).mul(0.55);
+
+    // Karis-weighted premultiplied far-field bokeh (zero foreground halo, creamy specular highlights)
+    const dofLuma = dot(sceneColorNode.rgb, vec3(0.2126, 0.7152, 0.0722));
+    const dofKaris = float(1.0).div(float(1.0).add(dofLuma.mul(0.35)));
+    const dofFarWeight = dofFarCoC.mul(dofKaris);
+    const dofFarPremul = vec4(sceneColorNode.rgb.mul(dofFarWeight), dofFarWeight);
+    const dofFarBlurred = gaussianBlur(dofFarPremul, dofFarRadius, 4);
+    const dofFarRgb = dofFarBlurred.rgb.div(max(dofFarBlurred.a, float(0.0001)));
+    const dofFarBlend = dofFarCoC.mul(smoothstep(float(0.015), float(0.22), dofFarBlurred.a));
+    const dofFarComposite = mix(sceneColorNode.rgb, dofFarRgb, dofFarBlend);
+
+    // Subtle foreground near-field bokeh (softens foliage/rails passing close to the lens)
+    const dofNearPremul = vec4(sceneColorNode.rgb.mul(dofNearCoC), dofNearCoC);
+    const dofNearBlurred = gaussianBlur(dofNearPremul, dofNearRadius, 3);
+    const dofNearRgb = dofNearBlurred.rgb.div(max(dofNearBlurred.a, float(0.0001)));
+    const dofNearBlend = min(dofNearBlurred.a.mul(1.1), float(0.58));
+    const dofNode = vec4(mix(dofFarComposite, dofNearRgb, dofNearBlend), sceneColorNode.a);
 
     // WebGPU/TSL editor outline pass. WorldEditor owns selectedObjects.
     const outlineSelectedObjects = [];
@@ -1263,11 +1533,62 @@
     };
     updatePostProcessingOutput();
 
-    // Per-frame: when auto-focus is on, lock the focus plane to the distance from
-    // the camera to its orbit target (the avatar while chasing).
-    const updateDepthOfField = () => {
-      if (!dofState.enabled || !dofState.autoFocus) return;
-      dofFocusDistance.value = camera.position.distanceTo(controls.target);
+    // Per-frame AAA camera-driven thin-lens DOF solver:
+    //  - Axial focus distance along camera forward vector with cinema spring damping
+    //    (instant snap on first frame or large camera jumps > 18m).
+    //  - Dynamic f-stop: portrait (f/2.0) -> 3rd-person chase (f/2.3) -> scenic (f/4.2)
+    //    -> aerial/flying hyperfocal vista (f/10.5).
+    //  - Physical 65mm cinema gate thin-lens CoC derived live from `camera.fov`.
+    const _dofCamFwd = new THREE.Vector3();
+    const _dofToTarget = new THREE.Vector3();
+    const DOF_SENSOR_HEIGHT = 0.024; // True 35mm Full-Frame sensor height (24mm, UE5/AAA standard)
+    const DOF_MAX_COC_M = 0.00014;   // sensor CoC corresponding to normalized CoC = 1.0
+    const updateDepthOfField = (dt = 1 / 60, isFlying = false) => {
+      if (!dofState.enabled) return;
+      if (dofState.autoFocus) {
+        camera.getWorldDirection(_dofCamFwd);
+        _dofToTarget.subVectors(controls.target, camera.position);
+        const axialDist = _dofToTarget.dot(_dofCamFwd);
+        const targetDist = THREE.MathUtils.clamp(
+          axialDist > 0.35 ? axialDist : camera.position.distanceTo(controls.target),
+          0.45,
+          240,
+        );
+        if (!dofState.focusInitialized || Math.abs(targetDist - dofFocusDistance.value) > 18) {
+          dofFocusDistance.value = targetDist;
+          dofState.focusInitialized = true;
+        } else {
+          const pull = 1 - Math.exp(-9.0 * Math.min(dt, 0.1));
+          dofFocusDistance.value += (targetDist - dofFocusDistance.value) * pull;
+        }
+      }
+
+      const focusDist = Math.max(dofFocusDistance.value, 0.45);
+      // Dynamic AAA f-stop: shallow portrait (f/1.9) -> crisp 3rd-person (f/2.6) -> scenic (f/4.8) -> aerial hyperfocal (f/11)
+      let targetFStop = dofState.manualFStop;
+      if (targetFStop == null) {
+        if (focusDist <= 2.0) {
+          targetFStop = THREE.MathUtils.lerp(1.85, 2.1, THREE.MathUtils.clamp((focusDist - 0.8) / 1.2, 0, 1));
+        } else if (focusDist <= 5.5) {
+          targetFStop = THREE.MathUtils.lerp(2.1, 2.85, (focusDist - 2.0) / 3.5);
+        } else if (focusDist <= 13.0) {
+          targetFStop = THREE.MathUtils.lerp(2.85, 5.6, (focusDist - 5.5) / 7.5);
+        } else {
+          targetFStop = THREE.MathUtils.lerp(5.6, 11.5, THREE.MathUtils.clamp((focusDist - 13.0) / 15.0, 0, 1));
+        }
+        if (isFlying) {
+          targetFStop = Math.max(targetFStop, 10.5);
+        }
+      }
+      const fPull = 1 - Math.exp(-7.0 * Math.min(dt, 0.1));
+      dofState.fStop += (targetFStop - dofState.fStop) * fPull;
+
+      const focalLen = (DOF_SENSOR_HEIGHT * 0.5) / Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const apertureDiam = focalLen / Math.max(dofState.fStop, 1.2);
+      const rawCocScale = (apertureDiam * focalLen) / Math.max(focusDist - focalLen, 0.25);
+      const rangeMod = 11.0 / Math.max(dofFocusRange.value, 1.5);
+      const bokehMod = dofBokehScale.value / 2.2;
+      dofCocScale.value = THREE.MathUtils.clamp((rawCocScale / DOF_MAX_COC_M) * rangeMod * bokehMod, 0.0, 2.4);
     };
 
     // Headless camera / compositing / AA state controller (exposed via WebMCP only).
@@ -1296,6 +1617,8 @@
           dofFocusDistance: dofFocusDistance.value,
           dofFocusRange: dofFocusRange.value,
           dofBokehScale: dofBokehScale.value,
+          dofFStop: Number(dofState.fStop.toFixed(2)),
+          dofCocScale: Number(dofCocScale.value.toFixed(3)),
           filmicEnabled: filmicState.enabled,
           bloomStrength: uBloomStrength.value,
           vignetteStrength: uVignetteStrength.value,
@@ -1330,6 +1653,12 @@
         }
         if (typeof patch.dofBokehScale === 'number') {
           dofBokehScale.value = THREE.MathUtils.clamp(patch.dofBokehScale, 0, 10);
+        }
+        if (typeof patch.dofFStop === 'number') {
+          dofState.manualFStop = THREE.MathUtils.clamp(patch.dofFStop, 1.2, 22);
+          dofState.fStop = dofState.manualFStop;
+        } else if (patch.dofFStop === null) {
+          dofState.manualFStop = null;
         }
         if (typeof patch.filmicEnabled === 'boolean') {
           filmicState.enabled = patch.filmicEnabled;
@@ -1398,6 +1727,7 @@
     celestialBodies.setStars({ starSize: 0.55 });
     const worldSunDirection = sky.material.uniforms.sunPosition.value.clone().normalize();
     const worldWind = { directionDeg: 18, direction: new THREE.Vector2(Math.cos(THREE.MathUtils.degToRad(18)), Math.sin(THREE.MathUtils.degToRad(18))), speed: 0.08 };
+    window.__bootProgress?.(0.32, 'Island & ocean');
 
     // ---- terrain ----------------------------------------------------------
     const textures = {
@@ -1516,12 +1846,15 @@
         mesh.receiveShadow = false;
       },
     }).init();
+    let beachPalms = null;
+    let palmExclusions = [];
     const rebuildVegetation = (nextSeed) => {
       if (typeof nextSeed === 'number') {
         vegetationSeed = Math.round(nextSeed);
         vegetation.seed = vegetationSeed;
       }
       vegetation.setPoints(buildVegetationPoints(terrain, vegetationSeed));
+      beachPalms?.rebuild(terrain, palmExclusions);
     };
     let vegetationRebuildTimer = null;
     const scheduleVegetationRebuild = () => {
@@ -1542,6 +1875,7 @@
     };
 
     // ---- avatar -----------------------------------------------------------
+    window.__bootProgress?.(0.56, 'Avatar');
     const avatar = await new Avatar().load(AVATAR_MODELS); // ~1.8 m, unscaled
     avatar.group.rotation.y = -Math.PI / 2; // face +Z, the controller's forward
     avatar.group.traverse((o) => {
@@ -1632,87 +1966,93 @@
     };
 
     // ---- player controller (walk/run/jump/fly + terrain grounding) --------
+    window.__bootProgress?.(0.76, 'World & physics');
     const player = new PlayerController({ avatar, terrain, camera, controls });
     await player.start();
+    if (!document.body.classList.contains('world-entered')) {
+      player.setInputEnabled(false);
+      controls.enabled = false;
+    }
     installMobileControls(player);
 
+    // Atomic-Age Beach City Googie Science Platform + Coastal Beach Palm Groves
+    let atomicPlatform = null;
+    try {
+      atomicPlatform = await createAtomicPlatform({ scene, terrain, player });
+      bindPBREnvironment(atomicPlatform.group);
+      palmExclusions = [
+        { x: atomicPlatform.deckPos.x, z: atomicPlatform.deckPos.z, radius: 10.8 },
+        { x: atomicPlatform.rampStartPos.x, z: atomicPlatform.rampStartPos.z, radius: 5.2 },
+        { x: avatar.group.position.x, z: avatar.group.position.z, radius: 7.5 },
+        { x: camera.position.x, z: camera.position.z, radius: 6.5 },
+      ];
+    } catch (err) {
+      console.warn('Atomic-Age science platform unavailable.', err);
+    }
+    try {
+      beachPalms = await createBeachPalms({
+        scene,
+        terrain,
+        seed: 707,
+        targetCount: 44,
+        excludeCircles: palmExclusions,
+        onMesh: (mesh) => bindPBREnvironment(mesh),
+      });
+    } catch (err) {
+      console.warn('Beach palm groves unavailable.', err);
+    }
+
     // Block placement shares the controller's physics world, so blocks are
-    // instantly solid to the character capsule.
+    // instantly solid to the character capsule (driven via WebMCP builder tools).
     const blocks = new BlockSummoner({
       scene, player,
       onMesh: (mesh) => bindPBREnvironment(mesh),
     });
-
-    // Avatar customization (shape sliders + textures/materials, two tabs).
-    const avatarEditor = new AvatarEditor({ avatar, player, renderer, camera, controls, scene });
-
-    // BVH / IK animation authoring (right-click avatar → “Create animation…”).
-    // Entering it freezes the avatar in a still pose via player.enterPose();
-    // onExit resumes locomotion so the Exit button / programmatic exits hand
-    // control back to the player controller. The status chip is a thin proxy
-    // that cancels any pending auto-clear when a new message arrives, so the
-    // editor’s “left editor” line fades out a few seconds after exit instead of
-    // lingering in the corner forever.
-    const statusEl = document.getElementById('status');
-    let statusClearTimer = null;
-    const statusChip = {
-      get textContent() { return statusEl.textContent; },
-      set textContent(v) { clearTimeout(statusClearTimer); statusEl.textContent = v; },
-    };
-    const animEditor = new AnimEditor({
-      avatar, scene, camera, renderer, orbit: controls,
-      status: statusChip,
-      onExit: () => {
-        player.exitPose();
-        clearTimeout(statusClearTimer);
-        statusClearTimer = setTimeout(() => { statusEl.textContent = ''; }, 3000);
-      },
+    const primitives = new PrimitiveBuilder({
+      scene, player,
+      onMesh: (mesh) => bindPBREnvironment(mesh),
     });
 
-    // Right-click world editing: blocks & avatar (terrain/water/sky/clouds/vegetation are WebMCP-only).
-    const editor = new WorldEditor({
-      renderer, scene, camera, controls, terrain, blocks, avatar,
-      avatarEditor, animEditor,
-      outline: {
-        selectedObjects: outlineSelectedObjects,
-        set(objects = []) {
-          outlineSelectedObjects.length = 0;
-          outlineSelectedObjects.push(...objects.filter(Boolean));
-          outlinePass.selectedObjects = outlineSelectedObjects;
-        },
-        clear() { this.set([]); },
+    // Headless avatar shape controller (zero DOM — driven via WebMCP & WorldIO).
+    const avatarState = {
+      sliderState: {},
+      applyPreset(sex) {
+        const preset = SEX_PRESETS[sex];
+        if (!preset) return;
+        this.sliderState = { ...preset };
+        avatar.applyShape(this.sliderState);
+        const soft = sex !== 'male';
+        if (avatar.pecPhysics) avatar.pecPhysics.enabled = soft;
+        if (avatar.glutePhysics) avatar.glutePhysics.enabled = soft;
       },
-    });
-    avatarEditor.worldEditor = editor;
-
-    // WebRTC multiplayer — copy-paste connection strings, Google STUN.
-    const topbarConn = document.getElementById('topbar-conn');
-    const topbarConnText = document.getElementById('topbar-conn-text');
-    const topbarPeers = document.getElementById('topbar-peers');
-    const multiplayer = new MultiplayerManager({
-      scene, player, modelsUrl: AVATAR_MODELS,
-      onStatus: (mode, count) => {
-        topbarConn.className = `conn-status ${mode}`;
-        if (mode === 'offline') {
-          topbarConnText.textContent = 'LOCAL';
-          topbarPeers.textContent = '1 ONLINE';
-        } else if (mode === 'connecting') {
-          topbarConnText.textContent = 'AWAITING HOST';
-          topbarPeers.textContent = 'LINKING';
-        } else if (mode === 'host') {
-          topbarConnText.textContent = `HOST · ${count} PEER${count === 1 ? '' : 'S'}`;
-          topbarPeers.textContent = `${count + 1} ONLINE`;
-        } else {
-          topbarConnText.textContent = `LINKED · ${count} PEER${count === 1 ? '' : 'S'}`;
-          topbarPeers.textContent = `${count + 1} ONLINE`;
+      setSliders(patch = {}) {
+        for (const [id, val] of Object.entries(patch)) {
+          if (typeof val === 'number' && Number.isFinite(val)) {
+            this.sliderState[id] = THREE.MathUtils.clamp(val, -1.5, 1.5);
+          }
         }
+        avatar.applyShape(this.sliderState);
       },
+      resetShape() {
+        this.sliderState = {};
+        for (const def of SLIDERS) this.sliderState[def.id] = 0;
+        avatar.applyShape(this.sliderState);
+      },
+    };
+    avatarState.applyPreset('female');
+
+    // Headless serverless WebRTC multiplayer (zero DOM — driven via WebMCP).
+    const multiplayer = new MultiplayerManager({
+      scene, player, modelsUrl: AVATAR_MODELS, headless: true,
     });
     const bootOperator = document.getElementById('boot-operator');
     window.__finalizeBootName = () => {
       const agentName = resolveAgentName(bootOperator?.value);
       player.agentName = agentName;
       multiplayer.setLocalName(agentName);
+      bootOperator?.blur?.();
+      player.setInputEnabled(true);
+      controls.enabled = true;
     };
     const typed = bootOperator?.value.trim();
     if (typed) {
@@ -1725,11 +2065,9 @@
       player.agentName = trimmed;
       multiplayer.setLocalName(trimmed);
     });
-    document.getElementById('connect-btn')?.addEventListener('click', () => multiplayer.toggle());
-
 
     const worldIO = new WorldIO({
-      terrain, player, avatar, avatarEditor, skyEditor: skyState, blocks, renderer,
+      terrain, player, avatar, avatarEditor: avatarState, skyEditor: skyState, blocks, primitives, renderer,
       multiplayer, scene, modelsUrl: AVATAR_MODELS, clouds,
       getAgentName: () => player.agentName,
     });
@@ -1743,35 +2081,29 @@
       const ndc = new THREE.Vector2();
       renderer.domElement.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || !e.altKey) return;
-        if (animEditor?.active) return; // animation editor owns the camera while active
-        // Alt+click sets the focus point, but still allow OrbitControls to receive
-        // the drag so users can orbit/look around from that point.
         ndc.x = (e.clientX / innerWidth) * 2 - 1;
         ndc.y = -(e.clientY / innerHeight) * 2 + 1;
         ray.setFromCamera(ndc, camera);
-        // Let WorldEditor try imported GLB/GLTF proxies/meshes first.
-        const editorFocus = editor.pickFocusPoint?.(e.clientX, e.clientY);
-        if (editorFocus) { player.setFocusPoint(editorFocus); return; }
-        // recursive: the avatar is a rig of skinned meshes under one group.
-        const hit = ray.intersectObjects([terrain.terrainMesh, avatar.group, ...blocks.meshes()], true)[0];
+        const targets = [avatar.group, ...blocks.meshes(), ...primitives.meshes()];
+        if (terrain.group.visible) targets.unshift(terrain.terrainMesh);
+        if (atomicPlatform?.group?.visible) targets.push(atomicPlatform.group);
+        const hit = ray.intersectObjects(targets, true)[0];
         if (hit) player.setFocusPoint(hit.point);
       }, true);
     }
 
-    // Escape closes chrome dialogs first, then recenters the camera.
+    // Escape recenters the camera behind the avatar.
     addEventListener('keydown', (e) => {
       if (e.code !== 'Escape') return;
-      if (multiplayer.isOpen()) {
-        multiplayer.close();
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      // The animation editor owns Escape while active (deselects the current
-      // marker); leave its framed camera alone and let its own handler run.
-      if (animEditor?.active) return;
-      // No dialog/focus to dismiss: snap the chase camera back behind the avatar
-      // at the normal distance (undo a zoom-out).
+      const tag = e.target?.tagName || '';
+      const activeTag = document.activeElement?.tagName || '';
+      if (
+        !player.inputEnabled
+        || /INPUT|SELECT|TEXTAREA/.test(tag)
+        || /INPUT|SELECT|TEXTAREA/.test(activeTag)
+        || e.target?.isContentEditable
+        || document.activeElement?.isContentEditable
+      ) return;
       if (!player.clearFocus()) player.recenterBehind();
     }, true);
 
@@ -1781,6 +2113,12 @@
       camera.updateProjectionMatrix();
       renderer.setSize(innerWidth, innerHeight);
     });
+
+    const spaceFogColor = new THREE.Color(0x010206);
+    const spaceBlendFogColor = new THREE.Color();
+    let currentSpaceFactor = 0.0;
+    let worldSurfaceHiddenForSpace = false;
+    let savedVegVisibleBeforeSpace = true;
 
     syncEnvironmentLighting = () => {
       worldSunDirection.copy(sky.material.uniforms.sunPosition.value).normalize();
@@ -1806,18 +2144,21 @@
         .lerp(dayHorizonColor, daylight)
         .lerp(sunsetHorizonColor, sunsetMix * 0.85);
 
-      // Keep IBL softly dimmed at night so moonlit silhouettes & starlit seas look atmospheric.
+      // Keep IBL softly dimmed at night, and maintain crisp orbital starlight/sunlight IBL in outer space!
       const nightIbl = THREE.MathUtils.lerp(0.10, 0.26, moonFullness * moonAbove);
-      const effectiveEnv = THREE.MathUtils.lerp(nightIbl, intensity, daylight);
+      const groundEnv = THREE.MathUtils.lerp(nightIbl, intensity, daylight);
+      const orbitalEnv = Math.max(groundEnv, THREE.MathUtils.lerp(0.36, 0.72, daylight));
+      const effectiveEnv = THREE.MathUtils.lerp(groundEnv, orbitalEnv, currentSpaceFactor);
       scene.environmentIntensity = effectiveEnv;
       for (const m of envMaterials) m.envMapIntensity = effectiveEnv;
 
       sunTarget.position.copy(avatar.group.position);
       sunTarget.updateMatrixWorld();
-      if (daylight > 0.02) {
+      if (daylight > 0.02 || currentSpaceFactor > 0.5) {
         sunLight.position.copy(sunTarget.position).addScaledVector(worldSunDirection, 320);
-        sunLight.intensity = 2.6 * daylight;
-        sunLight.color.copy(sunWarmColor).lerp(sunDayColor, THREE.MathUtils.smoothstep(worldSunDirection.y, 0.08, 0.55));
+        const spaceSunPower = Math.max(daylight, currentSpaceFactor * 0.85);
+        sunLight.intensity = 2.6 * spaceSunPower;
+        sunLight.color.copy(sunWarmColor).lerp(sunDayColor, Math.max(THREE.MathUtils.smoothstep(worldSunDirection.y, 0.08, 0.55), currentSpaceFactor));
       } else {
         // Real moonlight casting silvery-amber directional illumination from the Moon!
         sunLight.position.copy(sunTarget.position).addScaledVector(moonDir, 320);
@@ -1861,6 +2202,8 @@
     const uwTargetFog = new THREE.Color();
     let fpsFrames = 0;
     let fpsAccum = 0;
+    let firstFramePainted = false;
+    let webmcp = null;
     renderer.setAnimationLoop((timestamp) => {
       timer.update(timestamp);
       const dt = timer.getDelta();
@@ -1868,25 +2211,64 @@
       fpsFrames += 1;
       fpsAccum += dt;
       if (fpsAccum >= 0.5) {
-        if (fpsEl) fpsEl.textContent = String(Math.round(fpsFrames / fpsAccum));
+        window.__fps = Math.round(fpsFrames / fpsAccum);
+        if (fpsEl) fpsEl.textContent = String(window.__fps);
         fpsFrames = 0;
         fpsAccum = 0;
       }
-      terrain.update(elapsed); // animate the water
-      vegetation.update(elapsed);
+      // ---- Seamless Troposphere -> Stratosphere -> Outer Space Orbital Transition ----
+      // Fly above the clouds (~130m) and watch the blue sky deepen to pure space black,
+      // 360° stars/Milky Way/planets emerge, and clouds + island dissolve cleanly beneath you
+      // so you reach pure unobstructed outer space (~255m+) to build orbital space stations!
+      const altY = Math.max(camera.position.y, avatar.group.position.y);
+      currentSpaceFactor = THREE.MathUtils.smoothstep(altY, 130, 238);
+      const cloudSpaceFade = 1.0 - THREE.MathUtils.smoothstep(altY, 142, 224);
+      const surfaceMistT = THREE.MathUtils.smoothstep(altY, 148, 250);
+      const hideSurface = altY >= 254;
+
+      if (sky.material?.uniforms?.spaceFactor) {
+        sky.material.uniforms.spaceFactor.value = currentSpaceFactor;
+      }
+      celestialBodies.setSpaceFactor?.(currentSpaceFactor);
+      clouds.setSpaceFade?.(cloudSpaceFade);
+
+      if (hideSurface !== worldSurfaceHiddenForSpace) {
+        worldSurfaceHiddenForSpace = hideSurface;
+        if (hideSurface) {
+          savedVegVisibleBeforeSpace = vegetation.group.visible;
+          terrain.group.visible = false;
+          if (terrain.oceanSkirtMesh) terrain.oceanSkirtMesh.visible = false;
+          vegetation.group.visible = false;
+          if (beachPalms?.group) beachPalms.group.visible = false;
+          if (atomicPlatform?.group) atomicPlatform.group.visible = false;
+        } else {
+          terrain.group.visible = true;
+          if (terrain.oceanSkirtMesh) terrain.oceanSkirtMesh.visible = terrain.waterEnabled;
+          vegetation.group.visible = savedVegVisibleBeforeSpace;
+          if (beachPalms?.group) beachPalms.group.visible = true;
+          if (atomicPlatform?.group) atomicPlatform.group.visible = true;
+        }
+      }
+
+      if (!hideSurface) {
+        terrain.update(elapsed); // animate the water
+        vegetation.update(elapsed);
+      }
       syncEnvironmentLighting();
       avatar.update(dt);                 // pose, physics, blink, look-at
-      vegetation.setInteractor(avatar.group.position); // real-time grass parting around avatar!
+      if (!hideSurface) vegetation.setInteractor(avatar.group.position); // real-time grass parting around avatar!
       player.update(dt);                 // movement, grounding, chase camera
-      animEditor.update(dt);             // BVH/IK animation editor (no-op unless active)
       multiplayer.update(dt);            // broadcast local pose to peers
       multiplayer.tickRemotes(dt);       // interpolate remote avatars
       worldIO.tickAgents(dt);            // imported agent avatars
+      primitives.update(dt);             // WebMCP primitive spin/bob animations
+      webmcp?.update?.(dt);              // speech bubbles, speaking lip-sync, & live emotes
       sky.position.copy(camera.position); // keep the skydome centered on the camera
       celestialBodies.update(elapsed);
-      clouds.update(dt);
-      precipitation.update(dt);
-      updateDepthOfField();
+      if (cloudSpaceFade > 0.003) clouds.update(dt);
+      if (altY < 145) precipitation.update(dt);
+      if (!hideSurface) atomicPlatform?.update(dt);
+      updateDepthOfField(dt, player.flying || currentSpaceFactor > 0.2);
 
       // Dynamic underwater immersion: sample live ocean wave surface above camera
       // and smoothly engage deep aquatic Beer-Lambert fog + sunlight shafts.
@@ -1915,6 +2297,18 @@
         beerFogColor.value.copy(airFogColor).lerp(uwTargetFog, uwBlend);
         beerFogDensity.value = THREE.MathUtils.lerp(AIR_FOG_DENSITY, 0.044 + dark * 0.045, uwBlend);
         scene.background.copy(beerFogColor.value);
+      } else if (currentSpaceFactor > 0.001) {
+        // Smoothly darken fog into deep space black so the island/ocean dissolve invisibly
+        // as you climb from 148m -> 254m, then drop fog density to exact 0.0 in orbital vacuum!
+        spaceBlendFogColor.copy(airFogColor).lerp(spaceFogColor, currentSpaceFactor);
+        beerFogColor.value.copy(spaceBlendFogColor);
+        if (hideSurface) {
+          beerFogDensity.value = 0.0;
+        } else {
+          // Smooth black depth shroud right before surface hideout (fades island, palms & platform ~99.5% before hide)
+          beerFogDensity.value = THREE.MathUtils.lerp(AIR_FOG_DENSITY, 0.025, surfaceMistT * surfaceMistT);
+        }
+        scene.background.copy(spaceBlendFogColor);
       } else {
         beerFogColor.value.copy(airFogColor);
         beerFogDensity.value = AIR_FOG_DENSITY;
@@ -1922,16 +2316,26 @@
       }
 
       postProcessing.render();
+      if (!firstFramePainted) {
+        firstFramePainted = true;
+        window.__bootReady?.();
+      }
     });
 
-    // Enable the boot screen immediately so WebMCP registration never delays entering.
-    window.__bootReady?.();
+    window.__bootProgress?.(0.94, 'Entering world');
 
-    const webmcp = await installMetaverseWebMCP({
+    webmcp = await installMetaverseWebMCP({
+      scene,
       terrain,
       vegetation,
       rebuildVegetation,
       player,
+      avatar,
+      avatarState,
+      blocks,
+      primitives,
+      multiplayer,
+      bindPBREnvironment,
       camera,
       controls,
       skyState,
@@ -1945,9 +2349,12 @@
       worldIO,
       syncWorldWind,
       worldWind,
+      atomicPlatform,
+      beachPalms,
+      getSpaceFactor: () => currentSpaceFactor,
     });
 
-    window.__dbg = { player, avatar, avatarEditor, animEditor, skyState, cameraState, worldIO, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection, webmcp }; // TEMP debug handle
+    window.__dbg = { player, avatar, avatarState, blocks, primitives, multiplayer, skyState, cameraState, worldIO, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection, webmcp, atomicPlatform, beachPalms }; // TEMP debug handle
   </script>
 </body>
 </html>

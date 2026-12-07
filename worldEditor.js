@@ -400,8 +400,31 @@ export class WorldEditor {
       return { type: 'avatar' };
     }
 
-    const terrainHit = this.raycaster.intersectObject(this.terrain.terrainMesh, false)[0];
-    if (terrainHit) return { type: 'terrain', point: terrainHit.point };
+    if (this.terrain?.group?.visible !== false) {
+      const terrainHit = this.raycaster.intersectObject(this.terrain.terrainMesh, false)[0];
+      if (terrainHit) return { type: 'terrain', point: terrainHit.point };
+    }
+
+    // Orbital / outer-space building: when above the atmosphere (or clicking open space
+    // while terrain is faded out), allow right-clicking empty space to summon blocks/GLBs
+    // on a convenient virtual plane near the avatar (or 6.5m ahead along the cursor ray)!
+    const camAlt = this.camera?.position?.y ?? 0;
+    const avY = this.avatar?.group?.position?.y ?? camAlt;
+    if (this.terrain?.group?.visible === false || camAlt > 140) {
+      const ray = this.raycaster.ray;
+      let point = null;
+      // Prefer intersecting the horizontal plane at the avatar's feet if pointing below eye level & within 24m
+      if (ray.direction.y < -0.05) {
+        const tPlane = (avY - ray.origin.y) / ray.direction.y;
+        if (tPlane > 1.5 && tPlane < 24) {
+          point = ray.origin.clone().addScaledVector(ray.direction, tPlane);
+        }
+      }
+      if (!point) {
+        point = ray.origin.clone().addScaledVector(ray.direction, 6.5);
+      }
+      return { type: 'terrain', point };
+    }
 
     return null;
   }

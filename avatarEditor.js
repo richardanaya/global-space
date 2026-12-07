@@ -153,6 +153,7 @@ export class AvatarEditor {
 
     this._build();
     this._buildAttachmentGizmo();
+    this._applyPreset('female');
   }
 
   open() { this.active = true; showPanel(this.panel); this.player?.enterPose(); }
@@ -666,7 +667,101 @@ export class AvatarEditor {
       clr.addEventListener('click', () => this._clearRegionMaps(region, made));
       card.appendChild(slots);
       pane.appendChild(card);
+
+      if (region === 'upper' || region === 'lower') {
+        const layersBox = document.createElement('div');
+        layersBox.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+        this._renderClothingLayers(region, layersBox);
+        pane.appendChild(layersBox);
+      }
     }
+  }
+
+  _renderClothingLayers(region, container) {
+    container.innerHTML = '';
+    const layers = this.avatar.getClothingLayers(region);
+    layers.forEach((layer, i) => {
+      const card = document.createElement('div');
+      card.className = 'avatar-mat-card';
+      const head = document.createElement('div');
+      head.className = 'avatar-mat-head';
+
+      const toggle = document.createElement('label');
+      toggle.className = 'avatar-check';
+      toggle.style.padding = '0';
+      const vis = document.createElement('input');
+      vis.type = 'checkbox';
+      vis.checked = layer.visible !== false;
+      vis.title = 'Toggle clothing layer visibility';
+      vis.addEventListener('change', () => this.avatar.setLayerVisible(region, i, vis.checked));
+      const label = document.createElement('span');
+      label.textContent = layer.name || `${REGION_LABELS[region] ?? region} Layer ${i + 1}`;
+      toggle.append(vis, label);
+
+      const rm = document.createElement('button');
+      rm.textContent = 'Remove';
+      rm.className = 'avatar-mat-clear';
+      rm.addEventListener('click', () => {
+        this.avatar.removeClothingLayer(region, i);
+        this._renderClothingLayers(region, container);
+      });
+      head.append(toggle, rm);
+      card.appendChild(head);
+
+      const slots = document.createElement('div');
+      slots.className = 'avatar-slots';
+      for (const ch of PBR_CHANNELS) {
+        slots.appendChild(this._makeLayerSlot(region, i, ch));
+      }
+      card.appendChild(slots);
+      container.appendChild(card);
+    });
+
+    const add = document.createElement('button');
+    add.className = 'avatar-mat-clear';
+    add.style.alignSelf = 'flex-start';
+    add.textContent = `+ Add ${REGION_LABELS[region] ?? region} Layer`;
+    add.addEventListener('click', () => {
+      this.avatar.addClothingLayer(region);
+      this._renderClothingLayers(region, container);
+    });
+    container.appendChild(add);
+  }
+
+  _makeLayerSlot(region, layerIndex, ch) {
+    const b = document.createElement('button');
+    b.className = 'avatar-slot';
+    b.title = `${ch.label} (clothing layer)`;
+    const tag = document.createElement('span');
+    tag.className = 'avatar-slot-tag';
+    tag.textContent = ch.short;
+    b.appendChild(tag);
+
+    b._url = null;
+    const showThumb = (src) => { b.style.backgroundImage = src ? `url(${src})` : ''; b.classList.toggle('filled', !!src); };
+    const setUrl = (url) => { if (b._url) URL.revokeObjectURL(b._url); b._url = url; showThumb(url); };
+
+    const existing = this.avatar.getLayerMap(region, layerIndex, ch.key);
+    if (existing) { try { showThumb(previewDataUrl(existing)); } catch { b.classList.add('filled'); } }
+
+    const apply = async (file) => {
+      try {
+        const { img, url } = await loadImage(file);
+        this.avatar.setLayerMap(region, layerIndex, ch.key, img);
+        setUrl(url);
+      } catch { /* ignore non-images / decode errors */ }
+    };
+
+    b.addEventListener('click', () => this._pickFile(apply));
+    b.addEventListener('dragover', (e) => { e.preventDefault(); b.classList.add('drop'); });
+    b.addEventListener('dragleave', () => b.classList.remove('drop'));
+    b.addEventListener('drop', (e) => {
+      e.preventDefault();
+      b.classList.remove('drop');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) apply(file);
+    });
+    return b;
   }
 
   _clearRegionMaps(region, slots) {

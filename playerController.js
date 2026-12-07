@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { initGltfAnim, getGltfClip } from 'metaverse-avatar';
 
-const LOCO_GLB = new URL('./packages/avatar/anims/UAL1_Standard.glb', import.meta.url).href;
+const LOCO_GLB = new URL('./packages/avatar/anims/Scientist_Female.glb', import.meta.url).href;
 const LOCO_ANIMS = {
   walk: 'Walk_Loop',
   run: 'Jog_Fwd_Loop',
@@ -31,7 +31,7 @@ const LOCO_ANIMS = {
   jump: 'Jump_Start',
   jumpLoop: 'Jump_Loop',
   jumpLand: 'Jump_Land',
-  hover: 'Jump_Loop',
+  hover: 'Hover_Loop',
   crouchIdle: 'Crouch_Idle_Loop',
   crouchWalk: 'Crouch_Fwd_Loop',
 };
@@ -187,6 +187,7 @@ export class PlayerController {
     this.input = { forward: false, back: false, left: false, right: false, up: false, down: false, run: false };
     this.inputEnabled = true;
     this.posing = false;
+    this._autopilot = null;
 
     this._clips = null;
     this._stateKey = null;
@@ -357,6 +358,70 @@ export class PlayerController {
       this.keys.clear();
       this._spaceHeld = false;
     }
+  }
+
+  stopNavigation() {
+    this._autopilot = null;
+  }
+
+  getNavigationState() {
+    if (!this._autopilot) return { active: false };
+    const ap = this._autopilot;
+    const pos = this.avatar?.group?.position;
+    const dist = (ap.target && pos) ? Number(pos.distanceTo(ap.target).toFixed(2)) : 0;
+    return {
+      active: true,
+      mode: ap.target ? ap.speed : 'turn',
+      target: ap.target ? ap.target.toArray().map((n) => Number(n.toFixed(2))) : null,
+      distanceRemaining: dist,
+    };
+  }
+
+  navigateTo({ target = null, speed = 'walk', stopRadius = 1.25, faceYaw = null, timeout = 25 } = {}) {
+    if (this.posing) this.exitPose();
+    const tgt = Array.isArray(target) && target.length === 3
+      ? new THREE.Vector3(target[0], target[1], target[2])
+      : (target?.isVector3 ? target.clone() : null);
+    const curY = this.avatar?.group?.position?.y ?? 0;
+    if (speed === 'fly' || (tgt && tgt.y - curY > 3.5)) {
+      if (!this.flying) this._enterFlight({ takeoffPop: true });
+    } else if (this.flying && speed !== 'fly') {
+      // Allow descending out of flight only if explicitly requested via non-fly near ground
+      if (tgt && curY < 110 && Math.abs(tgt.y - curY) < 4) this._exitFlight();
+    }
+    this.crouching = false;
+    this._autopilot = {
+      target: tgt,
+      speed,
+      stopRadius: Math.max(0.4, stopRadius),
+      faceYaw: typeof faceYaw === 'number' ? faceYaw : null,
+      timeoutAt: performance.now() / 1000 + Math.max(1, timeout),
+    };
+    return this.getNavigationState();
+  }
+
+  faceToward(worldPos, { instant = false } = {}) {
+    const p = this.avatar?.group?.position;
+    if (!p || !Array.isArray(worldPos) || worldPos.length !== 3) return this.yaw;
+    const dx = worldPos[0] - p.x;
+    const dz = worldPos[2] - p.z;
+    if (Math.hypot(dx, dz) < 1e-4) return this.yaw;
+    const desiredYaw = Math.atan2(-dz, dx);
+    if (instant) {
+      this._autopilot = null;
+      this.yaw = desiredYaw;
+      this._syncAvatar();
+    } else {
+      this.navigateTo({ target: null, faceYaw: desiredYaw, timeout: 4 });
+    }
+    return desiredYaw;
+  }
+
+  triggerJump() {
+    if (this.posing) this.exitPose();
+    this.crouching = false;
+    if (this.flying) this._exitFlight();
+    this._jumpBufferTimer = JUMP_BUFFER_TIME;
   }
 
   // ---- avatar edit "pose" mode ----------------------------------------
@@ -557,7 +622,15 @@ export class PlayerController {
   }
 
   _key(e, down) {
-    if (!this.active || !this.inputEnabled || this.posing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    const tag = e.target?.tagName || '';
+    const activeTag = document.activeElement?.tagName || '';
+    const typing = /INPUT|SELECT|TEXTAREA/.test(tag)
+      || /INPUT|SELECT|TEXTAREA/.test(activeTag)
+      || Boolean(e.target?.isContentEditable || document.activeElement?.isContentEditable);
+    if (!this.active || !this.inputEnabled || this.posing || typing) {
+      if (typing && !down) this.keys.delete(e.code);
+      return;
+    }
     const c = e.code;
     if (down) {
       if (c === 'KeyF' || c === 'Home') {
@@ -850,6 +923,11 @@ export class PlayerController {
       toggleCrouch: gp.toggleCrouch || mob.toggleCrouch,
       recenter: gp.recenter || mob.recenter,
     };
+    const manualMove = this._has('KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyE', 'KeyC', 'PageUp', 'PageDown') || pad.active;
+    if (manualMove && this._autopilot) {
+      this._autopilot = null;
+    }
+
     this.input.forward = this._has('KeyW', 'ArrowUp') || pad.forward;
     this.input.back = this._has('KeyS', 'ArrowDown') || pad.back;
     this.input.left = this._has('KeyA', 'ArrowLeft') || pad.left;
@@ -858,6 +936,61 @@ export class PlayerController {
     this.input.down = this._has('KeyC', 'PageDown') || (this.flying && pad.down);
     this.input.run = this._has('ShiftLeft', 'ShiftRight') || pad.run;
     const inp = this.input;
+
+    // ---- WebMCP autonomous navigation / smooth turning autopilot ----
+    let autoTurn = 0;
+    if (this._autopilot) {
+      const ap = this._autopilot;
+      if (now >= ap.timeoutAt) {
+        this._autopilot = null;
+      } else {
+        const cur = this.avatar.group.position;
+        if (ap.target) {
+          const dx = ap.target.x - cur.x;
+          const dz = ap.target.z - cur.z;
+          const dy = ap.target.y - cur.y;
+          const horizDist = Math.hypot(dx, dz);
+          const vertDone = !this.flying || Math.abs(dy) <= Math.max(0.75, ap.stopRadius * 0.65);
+          if (horizDist <= ap.stopRadius && vertDone) {
+            ap.target = null; // transition to optional final facing or complete
+          } else {
+            if (horizDist > Math.max(0.35, ap.stopRadius * 0.5)) {
+              const desiredYaw = Math.atan2(-dz, dx);
+              let diff = (desiredYaw - this.yaw) % (Math.PI * 2);
+              if (diff > Math.PI) diff -= Math.PI * 2;
+              if (diff < -Math.PI) diff += Math.PI * 2;
+              autoTurn = Math.max(-1, Math.min(1, diff * 2.4));
+              if (Math.abs(diff) < 1.15) {
+                inp.forward = true;
+                if (ap.speed === 'run' || ap.speed === 'sprint' || (this.flying && horizDist > 12)) {
+                  inp.run = true;
+                  if (ap.speed === 'sprint' && this._sprintHoldTime < 0.6) this._sprintHoldTime = 0.6;
+                }
+              }
+            }
+            if (this.flying) {
+              if (dy > 0.6) inp.up = true;
+              else if (dy < -0.6) inp.down = true;
+            }
+          }
+        }
+        if (!ap.target) {
+          if (typeof ap.faceYaw === 'number') {
+            let diff = (ap.faceYaw - this.yaw) % (Math.PI * 2);
+            if (diff > Math.PI) diff -= Math.PI * 2;
+            if (diff < -Math.PI) diff += Math.PI * 2;
+            if (Math.abs(diff) < 0.045) {
+              this.yaw = ap.faceYaw;
+              this._autopilot = null;
+            } else {
+              autoTurn = Math.max(-1, Math.min(1, diff * 2.6));
+            }
+          } else {
+            this._autopilot = null;
+          }
+        }
+      }
+    }
 
     // ---- gamepad / mobile: toggle flight, crouch ----
     if (pad.toggleFly) {
@@ -894,7 +1027,7 @@ export class PlayerController {
     }
 
     // ---- smooth angular turning (speed-adaptive & weighty) ----
-    let rawTurn = (inp.left ? 1 : 0) - (inp.right ? 1 : 0) + pad.turn;
+    let rawTurn = (inp.left ? 1 : 0) - (inp.right ? 1 : 0) + pad.turn + autoTurn;
     rawTurn = Math.max(-1, Math.min(1, rawTurn));
     const maxTurnRate = this.flying
       ? TURN_RATE_FLY
@@ -948,7 +1081,13 @@ export class PlayerController {
       this._flyVelX += (desiredX - this._flyVelX) * flyK;
       this._flyVelZ += (desiredZ - this._flyVelZ) * flyK;
 
-      const vertMult = inp.run ? FLY_VERT_BOOST : 1.0;
+      // Smooth high-altitude stratosphere boost: nimble near the island & orbital station,
+      // exhilarating ~2.8x ascent/descent across the cloud-to-space transition (100m..265m)!
+      const curY = this.body?.translation?.().y ?? 0;
+      const stratUp = THREE.MathUtils.smoothstep(curY, 95, 165);
+      const orbitEase = 1.0 - THREE.MathUtils.smoothstep(curY, 255, 310);
+      const altClimbBoost = 1.0 + stratUp * (0.4 + 1.45 * orbitEase);
+      const vertMult = (inp.run ? FLY_VERT_BOOST : 1.0) * altClimbBoost;
       const desiredY = ((inp.up ? 1 : 0) - (inp.down ? 1 : 0)) * this.flySpeed * vertMult * S;
       const flyYK = 1 - Math.exp(-((inp.up || inp.down) ? FLY_ACCEL : FLY_DECEL) * dt);
       this._flyVelY += (desiredY - this._flyVelY) * flyYK;

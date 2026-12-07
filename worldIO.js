@@ -10,7 +10,7 @@ const FORMAT = 'metaverse-world';
 // v2: blocks stored in the Z-up authoring frame (z = height). v1 files are
 //     auto-converted on import via BlockSummoner.importState({ worldToZUp }).
 const VERSION = 2;
-const LOCO_GLB = new URL('./packages/avatar/anims/UAL1_Standard.glb', import.meta.url).href;
+const LOCO_GLB = new URL('./packages/avatar/anims/Scientist_Female.glb', import.meta.url).href;
 const LOCO_STAND = 'Idle_Loop';
 
 const STATIC_ENTITY_KEYS = ['terrain', 'atmosphere', 'objects'];
@@ -68,7 +68,7 @@ function isWorldFile(data) {
 
 export class WorldIO {
   constructor({
-    terrain, player, avatar, avatarEditor, skyEditor, blocks, renderer,
+    terrain, player, avatar, avatarEditor, skyEditor, blocks, primitives = null, renderer,
     multiplayer, scene, modelsUrl, getAgentName, clouds = null,
   }) {
     this.terrain = terrain;
@@ -77,6 +77,7 @@ export class WorldIO {
     this.avatarEditor = avatarEditor;
     this.skyEditor = skyEditor;
     this.blocks = blocks;
+    this.primitives = primitives;
     this.renderer = renderer;
     this.multiplayer = multiplayer;
     this.scene = scene;
@@ -221,7 +222,12 @@ export class WorldIO {
   }
 
   _exportObjects() {
-    return { blocks: this.blocks.exportState() };
+    const out = { blocks: this.blocks.exportState() };
+    if (this.primitives) {
+      const pState = this.primitives.exportState();
+      if (pState.groups.length || pState.primitives.length) out.primitives = pState;
+    }
+    return out;
   }
 
   async exportWorld(name = 'world-export', keys = null) {
@@ -426,9 +432,12 @@ export class WorldIO {
     this.clouds?.applyAtmosphereSettings(data);
   }
 
-  _importObjects(data, fileVersion = VERSION) {
+  async _importObjects(data, fileVersion = VERSION) {
     if (data.blocks?.length) {
       this.blocks.importState(data.blocks, { worldToZUp: fileVersion < 2 });
+    }
+    if (data.primitives && this.primitives) {
+      await this.primitives.importState(data.primitives);
     }
   }
 
@@ -456,7 +465,7 @@ export class WorldIO {
       imported.push('atmosphere');
     }
     if (resolvedKeys.includes('objects') && entities.objects) {
-      this._importObjects(entities.objects, parsed.version ?? 1);
+      await this._importObjects(entities.objects, parsed.version ?? 1);
       imported.push('objects');
     }
 

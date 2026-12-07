@@ -557,7 +557,20 @@ export class CloudSkyLayer {
     this._windSpeed = 0.04;
     this._windOffset = new THREE.Vector3();
     this._time = 0;
+    this._spaceFade = 1;
     this._ready = false;
+  }
+
+  /** Smoothly fade volumetric clouds out as the camera climbs into outer space (1 = full, 0 = gone). */
+  setSpaceFade(fade = 1) {
+    const next = clamp(Number(fade) || 0, 0, 1);
+    if (Math.abs(next - this._spaceFade) < 1e-4) return this;
+    this._spaceFade = next;
+    if (this._material) {
+      this._material.uniforms.uOpacity.value = this.params.opacity * this._spaceFade;
+    }
+    this._syncVisibility();
+    return this;
   }
 
   setWindDirection(direction) {
@@ -614,7 +627,7 @@ export class CloudSkyLayer {
   }
 
   _syncVisibility() {
-    if (this._mesh) this._mesh.visible = this.params.enabled && this._ready;
+    if (this._mesh) this._mesh.visible = this.params.enabled && this._ready && this._spaceFade > 0.003;
   }
 
   _syncProxyPlacement() {
@@ -775,7 +788,7 @@ export class CloudSkyLayer {
       const u = this._material.uniforms;
       const tileScale = Math.max(0.3, p.tile / 6.0);
       const thickness = clamp(p.drawDistance * 0.145, 58, 128);
-      u.uOpacity.value = p.opacity;
+      u.uOpacity.value = p.opacity * this._spaceFade;
       u.uCoverage.value = p.coverage;
       u.uScale.value = Math.max(0.0005, p.noiseScale * tileScale * 0.45);
       u.uShapeScale.value = 0.0072 * tileScale;
@@ -870,6 +883,7 @@ export function createAtmosphereSky({
     mieDirectionalG: assignUniform(material, 'mieDirectionalG', uniform(mieDirectionalG)),
     sunPosition: assignUniform(material, 'sunPosition', uniform(vectorFrom(sunPosition).normalize())),
     up: assignUniform(material, 'up', uniform(new THREE.Vector3(0, 1, 0))),
+    spaceFactor: assignUniform(material, 'spaceFactor', uniform(0.0)),
   };
 
   material.fragmentNode = Fn(() => {
@@ -999,6 +1013,18 @@ export function createAtmosphereSky({
     const belowHoriz = nodeSmoothstep(-0.005, -0.22, viewDir.y);
     const deepSeaMist = mix(vec3(0.012, 0.022, 0.048), mix(vec3(0.26, 0.46, 0.64), vec3(0.42, 0.26, 0.22), twilight), day);
     col = mix(col, mix(col, deepSeaMist, 0.58), belowHoriz);
+
+    // Orbital Outer Space transition: thin out the blue Rayleigh/Mie atmosphere into
+    // deep velvet space black while preserving a crisp, radiant orbital Sun & corona!
+    const spaceT = nodeClamp(u.spaceFactor, 0.0, 1.0);
+    const spaceBg = vec3(0.0010, 0.0016, 0.0034);
+    const spaceSunDisc = pow(sunDot, 10500.0).mul(5.5);
+    const spaceSunCorona = pow(sunDot, 220.0).mul(0.26).add(pow(sunDot, 24.0).mul(0.035));
+    const spaceSunCol = vec3(1.0, 0.97, 0.90).mul(spaceSunDisc.add(spaceSunCorona));
+    // Subtle blue atmospheric limb glow on the downward horizon while crossing the Karman line
+    const limbArc = exp(abs(viewDir.y.add(0.18)).mul(-7.5)).mul(spaceT.mul(oneMinus(spaceT)).mul(4.0)).mul(day);
+    const spaceCol = spaceBg.add(spaceSunCol).add(vec3(0.14, 0.36, 0.82).mul(limbArc.mul(0.55)));
+    col = mix(col, spaceCol, spaceT);
 
     // Tiny stable dither breaks up gradient banding in the smooth sky.
     const dither = fract(sin(dot(viewDir.xy.add(viewDir.z), vec2(12.9898, 78.233))).mul(43758.5453));

@@ -146,15 +146,16 @@ function createValueNoise(seed) {
       let weight = 1;
 
       for (let octave = 0; octave < octaves; octave += 1) {
-        // C-infinity smooth ridge crest (avoids sharp 1-vertex pokey cusps).
+        // Sculpted alpine ridge crest (fillet 0.016 keeps dramatic ridges crisp
+        // across multiple grid cells without sharp 1-vertex triangle creases).
         const v = noise(x * frequency, y * frequency) * 2 - 1;
-        let g = Math.max(0, 1 - Math.sqrt(v * v + 0.08));
+        let g = Math.max(0, 1 - Math.sqrt(v * v + 0.016));
         g = g * g * weight;
-        weight = clamp(g * 1.5, 0.25, 1);
+        weight = clamp(g * 1.65, 0.22, 1);
         value += g * amplitude;
         totalAmplitude += amplitude;
-        amplitude *= 0.48;
-        frequency *= 2.02;
+        amplitude *= 0.49;
+        frequency *= 2.03;
       }
 
       return value / totalAmplitude;
@@ -692,43 +693,58 @@ function generateHeightMap(heightMap, options) {
   const step = regionSize / (samples - 1);
   const halfDiagonal = Math.hypot(halfRegion, halfRegion);
 
-  // 1. Domain-warped coastal massif + smooth-crested alpine mountain spines.
+  // 1. Domain-warped coastal massif + sculpted alpine mountain spines & craggy highland spurs
+  //    (keeps beaches and low meadows organically rolling while mountains rise boldly into peaks).
   for (let z = 0; z < samples; z += 1) {
     for (let x = 0; x < samples; x += 1) {
       const worldX = x * step - halfRegion;
       const worldZ = z * step - halfRegion;
       const distanceFromCenter = Math.hypot(worldX, worldZ) / halfDiagonal;
-      const coastDrop = smoothstep(0.58, 0.96, distanceFromCenter) * 22;
+      const coastDrop = smoothstep(0.58, 0.96, distanceFromCenter) * 23;
 
-      const warpX = (noise.fbm(worldX * 0.0085 + 11, worldZ * 0.0085 - 7, 3) - 0.5) * 32;
-      const warpZ = (noise.fbm(worldX * 0.0085 - 19, worldZ * 0.0085 + 23, 3) - 0.5) * 32;
+      const warpX = (noise.fbm(worldX * 0.009 + 11, worldZ * 0.009 - 7, 3) - 0.5) * 32;
+      const warpZ = (noise.fbm(worldX * 0.009 - 19, worldZ * 0.009 + 23, 3) - 0.5) * 32;
       const ux = worldX + warpX;
       const uz = worldZ + warpZ;
 
-      const broad = noise.fbm(ux * 0.008, uz * 0.008, 4);
-      const massif = smoothstep(0.32, 0.80, broad);
-      const ridges = noise.ridged(ux * 0.011 + 31, uz * 0.011 - 17, 4);
-      const undulation = noise.fbm(worldX * 0.024 - 9, worldZ * 0.024 + 15, 2);
-      const height = 14 + broad * 17 + massif * ridges * 28 + undulation * 1.4 - coastDrop;
+      const broad = noise.fbm(ux * 0.0092, uz * 0.0092, 5);
+      const baseH = 13.0 + broad * 19.5 - coastDrop;
+      // Only activate dramatic ridges, rock spurs, and highland crags above the sandy shore!
+      const highlandMask = smoothstep(23.0, 31.0, baseH);
+      const massif = smoothstep(0.26, 0.78, broad) * highlandMask;
+      const ridges = noise.ridged(ux * 0.0135 + 31, uz * 0.0135 - 17, 5);
+      const spurs = noise.ridged(ux * 0.030 - 43, uz * 0.030 + 29, 3);
+      const meadowRoll = (noise.fbm(worldX * 0.024 - 9, worldZ * 0.024 + 15, 3) - 0.5) * 2.2;
+      const rawH = baseH + massif * ridges * 26.5 + massif * spurs * 5.2 + meadowRoll;
+      // Nyquist-safe rocky crag detail concentrated strictly on upper highlands & cliff faces.
+      const cragMask = smoothstep(29.5, 36.5, rawH);
+      const microCrag = (noise.fbm(worldX * 0.068 + 7, worldZ * 0.068 - 13, 2) - 0.5) * 1.65 * cragMask;
+      let height = rawH + microCrag;
+      // Soft hyperbolic ceiling above 45m so alpine summits stay pointed and NEVER flatten at maxHeight!
+      const knee = maxHeight - 7.0;
+      if (height > knee) {
+        const excess = height - knee;
+        height = knee + 6.4 * (excess / (excess + 6.4));
+      }
 
       heightMap[indexFor(x, z, samples)] = clamp(height, minHeight, maxHeight);
     }
   }
 
-  // 2. Gentle hydraulic droplet erosion (carves flowing valleys and alluvial beaches
-  //    without digging jagged 1-vertex trenches).
+  // 2. Hydraulic droplet erosion (carves natural alpine gullies and valleys above the shoreline
+  //    using a balanced 3x3 kernel so cliffs stay crisp with zero dimple pockmarks or beach trenches).
   if (samples >= 32) {
-    const dropletCount = Math.round(clamp((samples * samples) * 0.14, 1800, 10000));
+    const dropletCount = Math.round(clamp((samples * samples) * 0.18, 2000, 12000));
     const erRand = mulberry32((seed * 7919 + 13) >>> 0);
     const inertia = 0.24;
-    const capFactor = 4.5;
+    const capFactor = 4.6;
     const minCap = 0.01;
-    const erodeSpeed = 0.18;
-    const depositSpeed = 0.26;
+    const erodeSpeed = 0.20;
+    const depositSpeed = 0.25;
     const evap = 0.022;
     const gravity = 4.0;
-    const maxSteps = 40;
-    const erodeFloor = waterLevel - 2.0;
+    const maxSteps = 42;
+    const erodeFloor = waterLevel + 1.2;
 
     for (let drop = 0; drop < dropletCount; drop += 1) {
       let px = 2 + erRand() * (samples - 5);
@@ -790,10 +806,10 @@ function generateHeightMap(heightMap, options) {
         } else {
           const er = Math.min((cap - sediment) * erodeSpeed, -dh);
           sediment += er;
-          // Broad 3x3 Gaussian erosion kernel prevents jagged single-vertex notches.
-          const wC = er * 0.25;
-          const wN = er * 0.125;
-          const wD = er * 0.0625;
+          // Balanced 3x3 Gaussian erosion kernel carves clean valleys without 1-cell dimples.
+          const wC = er * 0.30;
+          const wN = er * 0.115;
+          const wD = er * 0.06;
           heightMap[i00] = clamp(heightMap[i00] - wC, minHeight, maxHeight);
           heightMap[i00 - 1] = clamp(heightMap[i00 - 1] - wN, minHeight, maxHeight);
           heightMap[i00 + 1] = clamp(heightMap[i00 + 1] - wN, minHeight, maxHeight);
@@ -812,54 +828,50 @@ function generateHeightMap(heightMap, options) {
       }
     }
 
-    // 3. Thermal talus relaxation + 2-pass separable Gaussian micro-smoothing
-    //    eliminates pokey 1-vertex spikes while preserving dramatic macro cliffs & valleys.
+    // 3. Steep-cliff thermal talus relaxation (keeps dramatic ~51° alpine cliffs)
+    //    + single light [0.12, 0.76, 0.12] anti-jaggy micro-polish (retains >90% ridge sharpness
+    //    while eliminating triangular crease artifacts on walkable ground and beaches).
     const tmp = new Float32Array(samples * samples);
-    const maxTalus = 0.72 * step;
-    for (let iter = 0; iter < 2; iter += 1) {
-      tmp.set(heightMap);
-      for (let z = 1; z < samples - 1; z += 1) {
-        const row = z * samples;
-        for (let x = 1; x < samples - 1; x += 1) {
-          const idx = row + x;
-          const h = tmp[idx];
-          const n0 = tmp[idx - 1];
-          const n1 = tmp[idx + 1];
-          const n2 = tmp[idx - samples];
-          const n3 = tmp[idx + samples];
-          let delta = 0;
-          if (h - n0 > maxTalus) delta -= (h - n0 - maxTalus) * 0.22;
-          if (h - n1 > maxTalus) delta -= (h - n1 - maxTalus) * 0.22;
-          if (h - n2 > maxTalus) delta -= (h - n2 - maxTalus) * 0.22;
-          if (h - n3 > maxTalus) delta -= (h - n3 - maxTalus) * 0.22;
-          if (n0 - h > maxTalus) delta += (n0 - h - maxTalus) * 0.22;
-          if (n1 - h > maxTalus) delta += (n1 - h - maxTalus) * 0.22;
-          if (n2 - h > maxTalus) delta += (n2 - h - maxTalus) * 0.22;
-          if (n3 - h > maxTalus) delta += (n3 - h - maxTalus) * 0.22;
-          heightMap[idx] = clamp(h + delta, minHeight, maxHeight);
-        }
+    const maxTalus = 1.25 * step;
+    tmp.set(heightMap);
+    for (let z = 1; z < samples - 1; z += 1) {
+      const row = z * samples;
+      for (let x = 1; x < samples - 1; x += 1) {
+        const idx = row + x;
+        const h = tmp[idx];
+        const n0 = tmp[idx - 1];
+        const n1 = tmp[idx + 1];
+        const n2 = tmp[idx - samples];
+        const n3 = tmp[idx + samples];
+        let delta = 0;
+        if (h - n0 > maxTalus) delta -= (h - n0 - maxTalus) * 0.20;
+        if (h - n1 > maxTalus) delta -= (h - n1 - maxTalus) * 0.20;
+        if (h - n2 > maxTalus) delta -= (h - n2 - maxTalus) * 0.20;
+        if (h - n3 > maxTalus) delta -= (h - n3 - maxTalus) * 0.20;
+        if (n0 - h > maxTalus) delta += (n0 - h - maxTalus) * 0.20;
+        if (n1 - h > maxTalus) delta += (n1 - h - maxTalus) * 0.20;
+        if (n2 - h > maxTalus) delta += (n2 - h - maxTalus) * 0.20;
+        if (n3 - h > maxTalus) delta += (n3 - h - maxTalus) * 0.20;
+        heightMap[idx] = clamp(h + delta, minHeight, maxHeight);
       }
     }
 
-    // Separable [0.22, 0.56, 0.22] Gaussian micro-filter (2 passes) for silky mesh contours.
-    for (let pass = 0; pass < 2; pass += 1) {
-      for (let z = 0; z < samples; z += 1) {
-        const row = z * samples;
-        tmp[row] = heightMap[row];
-        tmp[row + samples - 1] = heightMap[row + samples - 1];
-        for (let x = 1; x < samples - 1; x += 1) {
-          tmp[row + x] = heightMap[row + x - 1] * 0.22 + heightMap[row + x] * 0.56 + heightMap[row + x + 1] * 0.22;
-        }
+    for (let z = 0; z < samples; z += 1) {
+      const row = z * samples;
+      tmp[row] = heightMap[row];
+      tmp[row + samples - 1] = heightMap[row + samples - 1];
+      for (let x = 1; x < samples - 1; x += 1) {
+        tmp[row + x] = heightMap[row + x - 1] * 0.12 + heightMap[row + x] * 0.76 + heightMap[row + x + 1] * 0.12;
       }
+    }
+    for (let x = 0; x < samples; x += 1) {
+      heightMap[x] = tmp[x];
+      heightMap[(samples - 1) * samples + x] = tmp[(samples - 1) * samples + x];
+    }
+    for (let z = 1; z < samples - 1; z += 1) {
+      const row = z * samples;
       for (let x = 0; x < samples; x += 1) {
-        heightMap[x] = tmp[x];
-        heightMap[(samples - 1) * samples + x] = tmp[(samples - 1) * samples + x];
-      }
-      for (let z = 1; z < samples - 1; z += 1) {
-        const row = z * samples;
-        for (let x = 0; x < samples; x += 1) {
-          heightMap[row + x] = tmp[row - samples + x] * 0.22 + tmp[row + x] * 0.56 + tmp[row + samples + x] * 0.22;
-        }
+        heightMap[row + x] = tmp[row - samples + x] * 0.12 + tmp[row + x] * 0.76 + tmp[row + samples + x] * 0.12;
       }
     }
   }

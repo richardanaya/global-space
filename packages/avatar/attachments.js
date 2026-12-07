@@ -299,6 +299,47 @@ export class Attachments {
   }
 
   /**
+   * Attach a GLB/glTF asset from a URL to a skeleton bone.
+   */
+  async attachUrl(url, boneName, offset = {}, name = null) {
+    const bone = getCanonicalBone(this.avatar, boneName);
+    if (!bone) throw new Error(`Bone not found: ${boneName}`);
+
+    const gltf = await this._loader.loadAsync(url);
+    const obj = gltf.scene;
+    const label = name ?? url.split('/').pop().replace(/\.[^.]+$/, '');
+    const isHair = /hair/i.test(label) || /hair/i.test(url);
+    obj.traverse((child) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        child.frustumCulled = false;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (!m) continue;
+          m.side = THREE.DoubleSide;
+          if (isHair) {
+            // Soft natural hair shading: prevent sky/studio IBL from creating plastic shine
+            m.roughness = Math.max(m.roughness ?? 0.85, 0.84);
+            m.metalness = 0.0;
+            m.envMapIntensity = 0.32;
+          } else if (m.transparent && m.opacity < 0.5) {
+            // Optical glasses lenses: clean transparency without hiding eyes/lashes behind them
+            m.depthWrite = false;
+            child.castShadow = false;
+            child.renderOrder = 2;
+          }
+        }
+      }
+    });
+
+    const entry = this._createEntry(label, boneName, obj, offset);
+    bone.add(obj);
+    this.entries.push(entry);
+    return entry;
+  }
+
+  /**
    * Attach a GLB/glTF file.
    */
   async attachFile(file, boneName, offset = {}) {
