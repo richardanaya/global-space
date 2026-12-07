@@ -169,9 +169,11 @@ export class MetaverseWebMCP {
 export async function installMetaverseWebMCP({
   terrain,
   vegetation,
+  rebuildVegetation,
   player,
   camera,
   controls,
+  skyState,
   skyEditor,
   celestialBodies,
   clouds,
@@ -180,7 +182,9 @@ export async function installMetaverseWebMCP({
   dofPass,
   setDofEnabled,
   syncWorldWind,
+  worldWind,
 }) {
+  const skyCtrl = skyState ?? skyEditor ?? null;
   const mcp = new MetaverseWebMCP();
   if (typeof window !== 'undefined') {
     window.metaverseMCP = mcp;
@@ -199,6 +203,7 @@ export async function installMetaverseWebMCP({
     wetSandHeight: terrain.wetSandHeight,
     normalStrength: terrain.normalStrength,
     terrainAOIntensity: terrain.terrainAOIntensity,
+    terrainMetalIntensity: terrain.terrainMetalIntensity,
     terrainRoughnessIntensity: terrain.terrainRoughnessIntensity,
   });
 
@@ -208,9 +213,25 @@ export async function installMetaverseWebMCP({
     waterDarkness: terrain.waterDarkness,
     waterIOR: terrain.waterMesh?.material?.uniforms?.uWaterIOR?.value ?? 1.333,
     refractionEnabled: terrain.refractionEnabled,
+    pbrEnabled: (terrain.waterMesh?.material?.uniforms?.uPBREnabled?.value ?? 1) > 0.5,
     windSpeed: terrain.windSpeed,
     windDirection: [...terrain.windDirection],
     hasOceanSkirt: Boolean(terrain.oceanSkirtMesh),
+  });
+
+  const getSkyState = () => ({
+    elevation: skyCtrl?.elevation ?? null,
+    azimuth: skyCtrl?.azimuth ?? null,
+    turbidity: skyCtrl?.u?.turbidity?.value ?? null,
+    rayleigh: skyCtrl?.u?.rayleigh?.value ?? null,
+    mieCoefficient: skyCtrl?.u?.mieCoefficient?.value ?? null,
+    mieDirectionalG: skyCtrl?.u?.mieDirectionalG?.value ?? null,
+    envIntensityMin: skyCtrl?.envIntensityMin ?? null,
+    envIntensityMax: skyCtrl?.envIntensityMax ?? null,
+    exposure: renderer?.toneMappingExposure ?? null,
+    wind: worldWind ? { directionDeg: worldWind.directionDeg, speed: worldWind.speed } : null,
+    clouds: clouds ? clouds.getAtmosphereSettings() : null,
+    precipitation: precipitation ? { ...precipitation.params } : null,
   });
 
   const registerPromise = Promise.all([
@@ -308,22 +329,32 @@ export async function installMetaverseWebMCP({
         },
         {
           name: 'terrain_set_elevation_bands',
-          description: 'Update terrain elevation thresholds (water, sand, grass, rock, snow), blend width, or wet sand height.',
+          description: 'Update terrain elevation thresholds (water, sand, grass, rock, snow), blend width, wet sand, tiling, region size, or PBR intensities.',
           inputSchema: {
             type: 'object',
             properties: {
+              regionSize: { type: 'number', minimum: 64, maximum: 512, description: 'Terrain region width/depth in meters.' },
               waterLevel: { type: 'number', minimum: -10, maximum: 48 },
               sandMax: { type: 'number', minimum: 0, maximum: 48 },
               grassStart: { type: 'number', minimum: 0, maximum: 48 },
               grassEnd: { type: 'number', minimum: 0, maximum: 48 },
               rockStart: { type: 'number', minimum: 0, maximum: 48 },
               snowStart: { type: 'number', minimum: 0, maximum: 48 },
+              textureDensity: { type: 'number', minimum: 4, maximum: 48 },
               blendWidth: { type: 'number', minimum: 0.5, maximum: 12 },
+              wetSandEnabled: { type: 'boolean' },
               wetSandHeight: { type: 'number', minimum: 0, maximum: 4 },
               normalStrength: { type: 'number', minimum: 0, maximum: 2.5 },
+              terrainMetalIntensity: { type: 'number', minimum: 0, maximum: 2 },
+              terrainRoughnessIntensity: { type: 'number', minimum: 0, maximum: 2 },
+              terrainAOIntensity: { type: 'number', minimum: 0, maximum: 2 },
             },
           },
           async execute(args = {}) {
+            if (typeof args.regionSize === 'number') {
+              terrain.setRegionSize(args.regionSize);
+              player?.rebuildTerrainCollider?.();
+            }
             if (typeof args.waterLevel === 'number') terrain.setWaterLevel(args.waterLevel);
             const nextHeights = {};
             for (const key of ['sandMax', 'grassStart', 'grassEnd', 'rockStart', 'snowStart']) {
@@ -337,8 +368,21 @@ export async function installMetaverseWebMCP({
             } else if (typeof args.blendWidth === 'number') {
               terrain.syncTextureHeightUniforms();
             }
+            if (typeof args.textureDensity === 'number') terrain.setTextureDensity(args.textureDensity);
+            if (typeof args.wetSandEnabled === 'boolean') terrain.setWetSandEnabled(args.wetSandEnabled);
             if (typeof args.wetSandHeight === 'number') terrain.setWetSandHeight(args.wetSandHeight);
             if (typeof args.normalStrength === 'number') terrain.setNormalStrength(args.normalStrength);
+            if (typeof args.terrainMetalIntensity === 'number') {
+              terrain.terrainMetalIntensity = args.terrainMetalIntensity;
+              const u = terrain.terrainMesh?.material?.userData?.shader?.uniforms;
+              if (u?.uTerrainMetalIntensity) u.uTerrainMetalIntensity.value = args.terrainMetalIntensity;
+            }
+            if (typeof args.terrainRoughnessIntensity === 'number') {
+              terrain.terrainRoughnessIntensity = args.terrainRoughnessIntensity;
+              const u = terrain.terrainMesh?.material?.userData?.shader?.uniforms;
+              if (u?.uTerrainRoughnessIntensity) u.uTerrainRoughnessIntensity.value = args.terrainRoughnessIntensity;
+            }
+            if (typeof args.terrainAOIntensity === 'number') terrain.setTerrainAOIntensity(args.terrainAOIntensity);
             return mcpResult(getTerrainState());
           },
         },
@@ -382,6 +426,7 @@ export async function installMetaverseWebMCP({
               waterDarkness: { type: 'number', minimum: 0, maximum: 1, description: '0 = pristine turquoise, 0.45 = ocean, 1 = murky swamp.' },
               waterIOR: { type: 'number', minimum: 1.0, maximum: 1.55 },
               refractionEnabled: { type: 'boolean' },
+              pbrEnabled: { type: 'boolean', description: 'Toggle optional water PBR normal overlay.' },
               windSpeed: { type: 'number', minimum: 0, maximum: 15, description: 'Ocean wind speed in m/s (0 calm .. 15 storm).' },
               windDirectionDeg: { type: 'number', minimum: 0, maximum: 360 },
               shallowColor: { type: 'string', description: 'Hex color string e.g. "#189db2".' },
@@ -395,6 +440,7 @@ export async function installMetaverseWebMCP({
             if (typeof args.waterDarkness === 'number') terrain.setWaterDarkness(args.waterDarkness);
             if (typeof args.waterIOR === 'number') terrain.setWaterIOR(args.waterIOR);
             if (typeof args.refractionEnabled === 'boolean') terrain.setRefractionEnabled(args.refractionEnabled);
+            if (typeof args.pbrEnabled === 'boolean') terrain.setPBREnabled(args.pbrEnabled);
             if (typeof args.windDirectionDeg === 'number') {
               const rad = THREE.MathUtils.degToRad(args.windDirectionDeg);
               terrain.setWindDirection([Math.cos(rad), Math.sin(rad)]);
@@ -416,46 +462,67 @@ export async function installMetaverseWebMCP({
       ],
     }),
 
-    // --- Sky Entity ---
+    // --- Sky, Atmosphere, Clouds, Wind & Weather Entity ---
     mcp.registerEntity('sky', {
       type: 'sky',
-      description: 'Physical Rayleigh/Mie/Ozone atmospheric sky, sun angle, 3D volumetric clouds (ground-view & fly-through), and precipitation.',
-      getState: () => ({
-        elevation: skyEditor?.elevation ?? null,
-        azimuth: skyEditor?.azimuth ?? null,
-        exposure: renderer?.toneMappingExposure ?? null,
-        clouds: clouds ? clouds.getAtmosphereSettings() : null,
-        precipitation: precipitation?.params?.type ?? 'none',
-      }),
+      description: 'Physical Rayleigh/Mie/Ozone atmospheric sky, sun angle, IBL range, 3D volumetric clouds, world wind, and precipitation.',
+      getState: getSkyState,
       tools: [
         {
           name: 'sky_set_state',
-          description: 'Set sun elevation/azimuth, exposure, volumetric cloud parameters (coverage, altitude, type, cirrus, darkness, opacity), or weather precipitation.',
+          description: 'Configure sun elevation/azimuth, Rayleigh/Mie/turbidity atmosphere, exposure, IBL min/max, volumetric clouds, world wind, or precipitation.',
           inputSchema: {
             type: 'object',
             properties: {
               elevation: { type: 'number', minimum: -20, maximum: 90 },
               azimuth: { type: 'number', minimum: -180, maximum: 180 },
+              turbidity: { type: 'number', minimum: 0, maximum: 20 },
+              rayleigh: { type: 'number', minimum: 0, maximum: 4 },
+              mieCoefficient: { type: 'number', minimum: 0, maximum: 0.1 },
+              mieDirectionalG: { type: 'number', minimum: 0, maximum: 1 },
+              envIntensityMin: { type: 'number', minimum: 0, maximum: 2 },
+              envIntensityMax: { type: 'number', minimum: 0, maximum: 2 },
               exposure: { type: 'number', minimum: 0.1, maximum: 2.0 },
               cloudsEnabled: { type: 'boolean' },
               cloudCoverage: { type: 'number', minimum: 0.0, maximum: 1.2 },
               cloudOpacity: { type: 'number', minimum: 0, maximum: 1 },
               cloudAltitude: { type: 'number', minimum: 55, maximum: 220 },
+              cloudTile: { type: 'number', minimum: 2, maximum: 12 },
               cloudType: { type: 'number', minimum: 0, maximum: 1 },
               cloudBanks: { type: 'number', minimum: 0, maximum: 1 },
               cloudCirrus: { type: 'number', minimum: 0, maximum: 1 },
               cloudDarkness: { type: 'number', minimum: 0, maximum: 1 },
               cloudHoles: { type: 'number', minimum: 0, maximum: 1 },
+              cloudNoiseScale: { type: 'number', minimum: 0.005, maximum: 0.08 },
+              cloudDetailStrength: { type: 'number', minimum: 0, maximum: 1 },
+              cloudSharpness: { type: 'number', minimum: 0, maximum: 1 },
+              cloudWispiness: { type: 'number', minimum: 0, maximum: 1 },
               cloudDrawDistance: { type: 'number', minimum: 180, maximum: 900 },
+              cloudAutoTint: { type: 'boolean' },
+              cloudColor: { type: 'string', description: 'Hex color string e.g. "#f8fbff".' },
+              windSpeed: { type: 'number', minimum: 0, maximum: 0.25, description: 'World wind speed (default 0.08; syncs clouds, ocean, vegetation, and rain).' },
+              windDirectionDeg: { type: 'number', minimum: 0, maximum: 360 },
               precipitation: { type: 'string', enum: ['none', 'rain', 'snow', 'hail'] },
+              precipitationIntensity: { type: 'number', minimum: 0, maximum: 3 },
+              precipitationSpeed: { type: 'number', minimum: 0.1, maximum: 3 },
+              precipitationSize: { type: 'number', minimum: 0.2, maximum: 3 },
+              precipitationWindDrift: { type: 'number', minimum: 0, maximum: 2 },
             },
           },
           async execute(args = {}) {
-            if (skyEditor) {
+            if (skyCtrl) {
               let sunDirty = false;
-              if (typeof args.elevation === 'number') { skyEditor.elevation = args.elevation; sunDirty = true; }
-              if (typeof args.azimuth === 'number') { skyEditor.azimuth = args.azimuth; sunDirty = true; }
-              if (sunDirty) skyEditor._updateSun();
+              if (typeof args.elevation === 'number') { skyCtrl.elevation = args.elevation; sunDirty = true; }
+              if (typeof args.azimuth === 'number') { skyCtrl.azimuth = args.azimuth; sunDirty = true; }
+              if (typeof args.envIntensityMin === 'number') { skyCtrl.envIntensityMin = args.envIntensityMin; sunDirty = true; }
+              if (typeof args.envIntensityMax === 'number') { skyCtrl.envIntensityMax = args.envIntensityMax; sunDirty = true; }
+              if (skyCtrl.u) {
+                if (typeof args.turbidity === 'number') skyCtrl.u.turbidity.value = args.turbidity;
+                if (typeof args.rayleigh === 'number') skyCtrl.u.rayleigh.value = args.rayleigh;
+                if (typeof args.mieCoefficient === 'number') skyCtrl.u.mieCoefficient.value = args.mieCoefficient;
+                if (typeof args.mieDirectionalG === 'number') skyCtrl.u.mieDirectionalG.value = args.mieDirectionalG;
+              }
+              if (sunDirty) skyCtrl._updateSun();
             }
             if (typeof args.exposure === 'number' && renderer) {
               renderer.toneMappingExposure = args.exposure;
@@ -463,21 +530,36 @@ export async function installMetaverseWebMCP({
             if (clouds) {
               const cloudPatch = {};
               if (typeof args.cloudsEnabled === 'boolean') cloudPatch.cloudsEnabled = args.cloudsEnabled;
-              for (const k of ['cloudCoverage', 'cloudOpacity', 'cloudAltitude', 'cloudType', 'cloudBanks', 'cloudCirrus', 'cloudDarkness', 'cloudHoles', 'cloudDrawDistance']) {
+              if (typeof args.cloudAutoTint === 'boolean') cloudPatch.cloudAutoTint = args.cloudAutoTint;
+              if (typeof args.cloudColor === 'string' || typeof args.cloudColor === 'number') {
+                cloudPatch.cloudColor = args.cloudColor;
+                if (typeof args.cloudAutoTint !== 'boolean') cloudPatch.cloudAutoTint = false;
+              }
+              for (const k of [
+                'cloudCoverage', 'cloudOpacity', 'cloudAltitude', 'cloudTile', 'cloudType',
+                'cloudBanks', 'cloudCirrus', 'cloudDarkness', 'cloudHoles', 'cloudNoiseScale',
+                'cloudDetailStrength', 'cloudSharpness', 'cloudWispiness', 'cloudDrawDistance',
+              ]) {
                 if (typeof args[k] === 'number') cloudPatch[k] = args[k];
               }
               if (Object.keys(cloudPatch).length) clouds.applyAtmosphereSettings(cloudPatch);
             }
-            if (typeof args.precipitation === 'string' && precipitation) {
-              precipitation.setPrecipitation({ type: args.precipitation });
+            if (typeof args.windSpeed === 'number' || typeof args.windDirectionDeg === 'number') {
+              syncWorldWind?.({
+                speed: typeof args.windSpeed === 'number' ? args.windSpeed : undefined,
+                directionDeg: typeof args.windDirectionDeg === 'number' ? args.windDirectionDeg : undefined,
+              });
             }
-            return mcpResult({
-              elevation: skyEditor?.elevation,
-              azimuth: skyEditor?.azimuth,
-              exposure: renderer?.toneMappingExposure,
-              clouds: clouds ? clouds.getAtmosphereSettings() : null,
-              precipitation: precipitation?.params?.type,
-            });
+            if (precipitation) {
+              const precipPatch = {};
+              if (typeof args.precipitation === 'string') precipPatch.type = args.precipitation;
+              if (typeof args.precipitationIntensity === 'number') precipPatch.intensity = args.precipitationIntensity;
+              if (typeof args.precipitationSpeed === 'number') precipPatch.speed = args.precipitationSpeed;
+              if (typeof args.precipitationSize === 'number') precipPatch.size = args.precipitationSize;
+              if (typeof args.precipitationWindDrift === 'number') precipPatch.windDrift = args.precipitationWindDrift;
+              if (Object.keys(precipPatch).length) precipitation.setPrecipitation(precipPatch);
+            }
+            return mcpResult(getSkyState());
           },
         },
       ],
@@ -502,6 +584,8 @@ export async function installMetaverseWebMCP({
               moonSize: { type: 'number', minimum: 6, maximum: 160 },
               moonGlow: { type: 'number', minimum: 0, maximum: 1.5 },
               moonHorizonBoost: { type: 'number', minimum: 0, maximum: 1.5 },
+              sunElevation: { type: 'number', minimum: -10, maximum: 90, description: 'Override celestial lighting sun elevation for lunar/planet phase.' },
+              sunAzimuth: { type: 'number', minimum: -180, maximum: 180 },
               planetsVisible: { type: 'boolean' },
               planetScale: { type: 'number', minimum: 0.25, maximum: 5 },
               planetGlow: { type: 'number', minimum: 0, maximum: 2 },
@@ -522,6 +606,10 @@ export async function installMetaverseWebMCP({
               if (typeof args[k] === 'number') moonPatch[k] = args[k];
             }
             if (Object.keys(moonPatch).length) celestialBodies.setMoon(moonPatch);
+            const sunPatch = {};
+            if (typeof args.sunElevation === 'number') sunPatch.sunElevation = args.sunElevation;
+            if (typeof args.sunAzimuth === 'number') sunPatch.sunAzimuth = args.sunAzimuth;
+            if (Object.keys(sunPatch).length) celestialBodies.setSun(sunPatch);
             const planetPatch = {};
             if (typeof args.planetsVisible === 'boolean') planetPatch.planetsVisible = args.planetsVisible;
             if (typeof args.planetScale === 'number') planetPatch.planetScale = args.planetScale;
@@ -544,26 +632,31 @@ export async function installMetaverseWebMCP({
     // --- Vegetation Entity ---
     mcp.registerEntity('vegetation', {
       type: 'vegetation',
-      description: 'First-principles opaque 3D botanical vegetation (arched grass carpets, coastal sea-oats, clustered wildflower drifts, rosette ferns, sculpted shrubs) with traveling wind waves and avatar parting.',
-      getState: () => (vegetation?.getStats ? vegetation.getStats() : null),
+      description: 'First-principles opaque 3D botanical vegetation (arched grass carpets, coastal sea-oats, clustered wildflower drifts, rosette ferns, leafy shrubs) with traveling wind waves and avatar parting.',
+      getState: () => (vegetation?.getStats ? { seed: vegetation.seed, ...vegetation.getStats() } : null),
       tools: [
         {
           name: 'vegetation_set_state',
-          description: 'Toggle vegetation visibility, adjust instance density scale (0.1..1.0), or scale traveling wind gust sway (0..3.0).',
+          description: 'Toggle vegetation visibility, adjust instance density scale (0.1..1.0), scale traveling wind gust sway (0..3.0), or re-seed/rebuild placement on the terrain.',
           inputSchema: {
             type: 'object',
             properties: {
               visible: { type: 'boolean' },
               densityScale: { type: 'number', minimum: 0.1, maximum: 1.0 },
               windGustScale: { type: 'number', minimum: 0.0, maximum: 3.0 },
+              seed: { type: 'integer', description: 'Optional seed to regenerate organic meadow/wildflower/shrub clustering.' },
+              rebuild: { type: 'boolean', description: 'If true, resamples vegetation placement from the current terrain.' },
             },
           },
           async execute(args = {}) {
             if (!vegetation) return mcpResult({ error: 'vegetation unavailable' });
+            if (typeof args.seed === 'number' || args.rebuild) {
+              rebuildVegetation?.(typeof args.seed === 'number' ? args.seed : undefined);
+            }
             if (typeof args.visible === 'boolean') vegetation.setVisible(args.visible);
             if (typeof args.densityScale === 'number') vegetation.setDensity(args.densityScale);
             if (typeof args.windGustScale === 'number') vegetation.setWindGust(args.windGustScale);
-            return mcpResult(vegetation.getStats());
+            return mcpResult({ seed: vegetation.seed, ...vegetation.getStats() });
           },
         },
       ],

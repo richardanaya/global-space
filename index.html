@@ -96,67 +96,6 @@
     .block-material-slider input { width: 100%; }
     .block-material-slider b { color: #e8ecf4; font-weight: 600; text-align: right; }
     .edit-pane-hint b { color: #dbe2ee; font-weight: 600; }
-    /* Floating terrain editor sidebar */
-    .terrain-panel {
-      position: fixed; z-index: 20; right: 14px; top: 50%; transform: translateY(-50%);
-      display: flex; flex-direction: column; gap: 8px; padding: 14px; width: 244px;
-      max-height: 86vh; overflow-y: auto;
-      background: rgba(28, 31, 40, 0.94); border: 1px solid #3a3f4e;
-      border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
-      font: 13px system-ui, sans-serif; color: #e8ecf4;
-    }
-    .terrain-panel-title { font-size: 15px; font-weight: 600; }
-    .terrain-section {
-      margin-top: 4px; color: #aeb6c6; font-size: 11px; text-transform: uppercase;
-      letter-spacing: .08em; border-bottom: 1px solid #3a3f4e; padding-bottom: 3px;
-    }
-    .terrain-panel .seg { display: flex; gap: 4px; }
-    .terrain-panel .seg button {
-      flex: 1; cursor: pointer; padding: 7px 0; border: 1px solid transparent;
-      border-radius: 7px; background: #2a2e3a; color: #e8ecf4; font: inherit;
-    }
-    .terrain-panel .seg button:hover { background: #3a4150; }
-    .terrain-panel .seg button.active { background: #3a5a8a; border-color: #6f9bd8; }
-    .terrain-row { display: flex; flex-direction: column; gap: 3px; }
-    .terrain-row-head { display: flex; justify-content: space-between; color: #c9ced9; }
-    .terrain-row-head b { color: #fff; font-weight: 600; }
-    .terrain-row input[type=range] { width: 100%; accent-color: #6f9bd8; }
-    .terrain-actions { display: flex; gap: 4px; margin-top: 4px; }
-    .terrain-actions button {
-      flex: 1; cursor: pointer; padding: 7px 0; border: 1px solid transparent;
-      border-radius: 7px; background: #2a2e3a; color: #e8ecf4; font: inherit;
-    }
-    .terrain-actions button:hover { background: #3a4150; }
-    .terrain-done {
-      margin-top: 4px; cursor: pointer; padding: 8px 0; border: 1px solid #6f9bd8;
-      border-radius: 8px; background: #3a5a8a; color: #fff; font: inherit; font-weight: 600;
-    }
-    .terrain-done:hover { background: #45689c; }
-    .terrain-hint { color: #aeb6c6; font-size: 11px; line-height: 1.4; }
-    .terrain-slots { display: flex; gap: 4px; }
-    .terrain-slot {
-      flex: 1; position: relative; aspect-ratio: 1; cursor: pointer; padding: 0;
-      border: 1px solid #3a3f4e; border-radius: 6px; background: #2a2e3a;
-      background-size: cover; background-position: center; overflow: hidden;
-    }
-    .terrain-slot:hover { border-color: #59617a; }
-    .terrain-slot.filled { border-color: #6f9bd8; }
-    .terrain-slot.drop { border: 2px dashed #8fc0ff; background-color: #34507a; }
-    .terrain-slot-tag {
-      position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 0;
-      font: 600 9px system-ui, sans-serif; color: #e8ecf4; text-align: center;
-      background: rgba(20, 22, 29, 0.6);
-    }
-    .terrain-slot.filled .terrain-slot-tag { background: rgba(58, 90, 138, 0.8); }
-    .terrain-slot:disabled { cursor: default; opacity: 0.92; }
-    .terrain-slot-x {
-      position: absolute; top: 2px; right: 2px; width: 15px; height: 15px;
-      display: none; align-items: center; justify-content: center; padding: 0;
-      border: 0; border-radius: 3px; background: rgba(5,9,14,.78); color: #e8ecf4;
-      font: 600 12px system-ui, sans-serif; line-height: 1; cursor: pointer; z-index: 2;
-    }
-    .terrain-slot.filled .terrain-slot-x { display: flex; }
-    .terrain-slot-x:hover { background: #c04a4a; color: #fff; }
     /* Floating avatar editor sidebar (tabbed) */
     .avatar-panel {
       position: fixed; z-index: 20; right: 14px; top: 50%; transform: translateY(-50%);
@@ -235,39 +174,6 @@
       border-radius: 8px; background: #3a5a8a; color: #fff; font: inherit; font-weight: 600;
     }
     .avatar-done:hover { background: #45689c; }
-    /* Floating sky editor sidebar */
-    .sky-panel {
-      position: fixed; z-index: 20; right: 14px; top: 50%; transform: translateY(-50%);
-      display: flex; flex-direction: column; gap: 8px; padding: 14px; width: 210px;
-      max-height: 86vh; overflow-y: auto;
-      background: rgba(28, 31, 40, 0.94); border: 1px solid #3a3f4e;
-      border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.45);
-      font: 13px system-ui, sans-serif; color: #e8ecf4;
-    }
-    .sky-panel-title { font-size: 15px; font-weight: 600; }
-    .sky-section {
-      margin-top: 4px; color: #aeb6c6; font-size: 11px; text-transform: uppercase;
-      letter-spacing: .08em; border-bottom: 1px solid #3a3f4e; padding-bottom: 3px;
-    }
-    .sky-row { display: flex; flex-direction: column; gap: 3px; }
-    .sky-row-head { display: flex; justify-content: space-between; color: #c9ced9; }
-    .sky-row-head b { color: #fff; font-weight: 600; }
-    .sky-row input[type=range] { width: 100%; accent-color: #6f9bd8; }
-    .sky-row input.sky-color {
-      width: 100%; height: 28px; padding: 2px; border: 1px solid #3a3f4e;
-      border-radius: 6px; background: #1c1f28; cursor: pointer;
-    }
-    .sky-check {
-      display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 2px 0;
-      font: 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text);
-    }
-    .sky-check input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
-    .sky-check.is-off { opacity: .55; }
-    .sky-done {
-      margin-top: 4px; cursor: pointer; padding: 8px 0; border: 1px solid #6f9bd8;
-      border-radius: 8px; background: #3a5a8a; color: #fff; font: inherit; font-weight: 600;
-    }
-    .sky-done:hover { background: #45689c; }
   </style>
 
   <!-- ============================================================= -->
@@ -290,7 +196,7 @@
     }
 
     /* ---- shared panel chrome ---- */
-    .ctx-menu, .edit-pane, .terrain-panel, .avatar-panel, .sky-panel, .connect-panel {
+    .ctx-menu, .edit-pane, .avatar-panel, .connect-panel {
       background:
         linear-gradient(155deg, rgba(13,21,32,.93), rgba(6,10,16,.95)) padding-box;
       border: 1px solid var(--line);
@@ -302,70 +208,70 @@
       color: var(--text);
       font-family: var(--sans);
     }
-    .ctx-menu, .edit-pane, .terrain-panel, .avatar-panel, .sky-panel, .connect-panel {
+    .ctx-menu, .edit-pane, .avatar-panel, .connect-panel {
       opacity: 0;
       pointer-events: none;
       transition: opacity .28s ease;
     }
-    .ctx-menu.is-visible, .edit-pane.is-visible, .terrain-panel.is-visible,
-    .avatar-panel.is-visible, .sky-panel.is-visible, .connect-panel.is-visible {
+    .ctx-menu.is-visible, .edit-pane.is-visible,
+    .avatar-panel.is-visible, .connect-panel.is-visible {
       opacity: 1;
       pointer-events: auto;
     }
     /* corner brackets (top-left + bottom-right) */
-    .edit-pane::before, .terrain-panel::before, .avatar-panel::before, .sky-panel::before, .connect-panel::before,
-    .edit-pane::after,  .terrain-panel::after,  .avatar-panel::after,  .sky-panel::after,  .connect-panel::after {
+    .edit-pane::before, .avatar-panel::before, .connect-panel::before,
+    .edit-pane::after,  .avatar-panel::after,  .connect-panel::after {
       content:""; position:absolute; width:13px; height:13px; pointer-events:none; opacity:.85;
     }
-    .edit-pane::before, .terrain-panel::before, .avatar-panel::before, .sky-panel::before, .connect-panel::before {
+    .edit-pane::before, .avatar-panel::before, .connect-panel::before {
       left:-1px; top:-1px; border-left:1px solid var(--accent); border-top:1px solid var(--accent);
     }
-    .edit-pane::after, .terrain-panel::after, .avatar-panel::after, .sky-panel::after, .connect-panel::after {
+    .edit-pane::after, .avatar-panel::after, .connect-panel::after {
       right:-1px; bottom:-1px; border-right:1px solid var(--accent); border-bottom:1px solid var(--accent);
     }
 
     /* ---- titles + section tags ---- */
-    .edit-pane-title, .terrain-panel-title, .avatar-panel-title, .sky-panel-title, .connect-panel-title {
+    .edit-pane-title, .avatar-panel-title, .connect-panel-title {
       font: 600 11px/1.2 var(--mono); text-transform: uppercase; letter-spacing: .2em;
       color: var(--accent); padding: 1px 0 9px; margin-bottom: 1px;
       border-bottom: 1px solid var(--line);
     }
-    .edit-pane-title::before, .terrain-panel-title::before,
-    .avatar-panel-title::before, .sky-panel-title::before, .connect-panel-title::before {
+    .edit-pane-title::before,
+    .avatar-panel-title::before, .connect-panel-title::before {
       content: "▍ /"; color: var(--accent-2); letter-spacing: 0; margin-right: 1px;
     }
-    .terrain-section, .avatar-section, .sky-section {
+    .avatar-section {
       font: 600 9.5px var(--mono); text-transform: uppercase; letter-spacing: .2em;
       color: var(--dim); border-bottom: 1px solid var(--line); padding-bottom: 4px; margin-top: 8px;
     }
-    .terrain-section::before, .avatar-section::before, .sky-section::before {
+    .avatar-section::before {
       content: "/"; color: var(--accent); margin-right: 3px;
     }
 
     /* ---- generic buttons across panels ---- */
-    .edit-pane button, .terrain-panel button, .avatar-panel button, .sky-panel button, .connect-panel button,
+    .edit-pane button, .avatar-panel button, .connect-panel button,
     .ctx-menu button {
       font: 600 11px var(--sans); letter-spacing: .07em; text-transform: uppercase;
       color: var(--text); background: rgba(18,28,40,.55);
       border: 1px solid var(--line); border-radius: 2px;
       transition: color .14s ease, border-color .14s ease, background .14s ease, box-shadow .14s ease;
     }
-    .edit-pane button:hover, .terrain-panel button:hover, .avatar-panel button:hover,
-    .sky-panel button:hover, .connect-panel button:hover, .ctx-menu button:hover {
+    .edit-pane button:hover, .avatar-panel button:hover,
+    .connect-panel button:hover, .ctx-menu button:hover {
       color: var(--bright); border-color: var(--line-2);
       background: rgba(30,48,68,.7); box-shadow: 0 0 0 1px rgba(124,178,221,.08);
     }
     /* active / primary states get the accent glow */
-    .edit-pane button.active, .terrain-panel .seg button.active, .connect-modes button.active, .avatar-tabs button.active {
+    .edit-pane button.active, .connect-modes button.active, .avatar-tabs button.active {
       color: var(--accent-2); border-color: var(--accent); background: var(--accent-soft);
       box-shadow: 0 0 14px rgba(124,178,221,.22), inset 0 0 14px rgba(124,178,221,.07);
     }
-    .terrain-done, .avatar-done, .sky-done, .connect-done {
+    .avatar-done, .connect-done {
       text-transform: uppercase; letter-spacing: .12em; font-weight: 600;
       color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent);
       border-radius: 2px; box-shadow: 0 0 14px rgba(124,178,221,.18), inset 0 0 14px rgba(124,178,221,.06);
     }
-    .terrain-done:hover, .avatar-done:hover, .sky-done:hover, .connect-done:hover {
+    .avatar-done:hover, .connect-done:hover {
       background: rgba(124,178,221,.22); color: #fff; box-shadow: 0 0 20px rgba(124,178,221,.32);
     }
     .edit-pane button.danger:hover, .ctx-menu button.danger:hover {
@@ -398,106 +304,57 @@
     }
     .attachment-editor { min-height: 0; resize: none; }
     .attachment-editor-actions { display: flex; gap: 6px; justify-content: flex-end; }
-    .terrain-reset { width: 100%; margin-top: 6px; }
-    .terrain-check {
-      display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 2px 0;
-      font: 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text);
-    }
-    .terrain-check input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
-    .terrain-check.is-off { opacity: .55; }
-    .terrain-layer-slider { margin: 6px 0 4px; padding: 4px 0 6px; touch-action: none; }
-    .terrain-layer-slider.water-off .layer-handle.water { opacity: .45; }
-    .terrain-layer-track {
-      position: relative; height: 10px; border-radius: 2px;
-      background: rgba(6,11,18,.7); box-shadow: inset 0 0 0 1px var(--line);
-    }
-    .terrain-layer-gradient {
-      position: absolute; inset: 0; border-radius: inherit; opacity: .92;
-    }
-    .terrain-layer-handle {
-      position: absolute; top: 50%; width: 11px; height: 11px; padding: 0; margin: 0;
-      border: 1px solid var(--accent-2); border-radius: 1px; transform: translate(-50%, -50%) rotate(45deg);
-      box-shadow: 0 0 8px rgba(124,178,221,.35); cursor: ew-resize; z-index: 2;
-    }
-    .terrain-layer-handle.water { background: #1f8aa5; }
-    .terrain-layer-handle.grass { background: #6d8b35; }
-    .terrain-layer-handle.rock { background: #8c928f; }
-    .terrain-layer-handle.snow { background: #e8edf0; }
-    .terrain-layer-readouts {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px;
-      font: 9px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--dim);
-    }
-    .terrain-layer-readouts b { color: var(--accent-2); font-weight: 600; }
-    .terrain-heightmap {
-      display: grid; grid-template-columns: 1fr 64px; gap: 8px; align-items: center;
-      margin-top: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 2px;
-      background: rgba(8,13,20,.45);
-    }
-    .terrain-heightmap-label { font: 9px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
-    .terrain-heightmap-stats { font: 10px var(--mono); color: var(--text); margin-top: 3px; }
-    .terrain-heightmap canvas {
-      width: 64px; height: 64px; border: 1px solid var(--line); border-radius: 2px;
-      image-rendering: pixelated; background: rgba(6,11,18,.7);
-    }
 
     /* ---- row labels + numeric readouts ---- */
-    .terrain-row-head, .avatar-row-head, .sky-row-head {
+    .avatar-row-head {
       font: 10px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--dim);
     }
-    .terrain-row-head b, .avatar-row-head b, .sky-row-head b { color: var(--accent-2); font-weight: 600; }
-    .edit-pane-hint, .terrain-hint, .avatar-hint {
+    .avatar-row-head b { color: var(--accent-2); font-weight: 600; }
+    .edit-pane-hint, .avatar-hint {
       font: 10px/1.6 var(--mono); color: var(--dim); letter-spacing: .03em;
       border-top: 1px solid var(--line);
     }
-    .edit-pane-hint b, .terrain-hint b, .avatar-hint b { color: var(--accent); font-weight: 600; }
+    .edit-pane-hint b, .avatar-hint b { color: var(--accent); font-weight: 600; }
 
     /* ---- sliders: thin track + diamond thumb ---- */
-    .terrain-row input[type=range], .avatar-row input[type=range], .sky-row input[type=range] {
+    .avatar-row input[type=range] {
       -webkit-appearance: none; appearance: none; height: 14px; background: transparent; cursor: pointer;
     }
-    .terrain-row input[type=range]::-webkit-slider-runnable-track,
-    .avatar-row input[type=range]::-webkit-slider-runnable-track,
-    .sky-row input[type=range]::-webkit-slider-runnable-track {
+    .avatar-row input[type=range]::-webkit-slider-runnable-track {
       height: 2px; background: linear-gradient(90deg, var(--accent), rgba(124,178,221,.18));
     }
-    .terrain-row input[type=range]::-moz-range-track,
-    .avatar-row input[type=range]::-moz-range-track,
-    .sky-row input[type=range]::-moz-range-track { height: 2px; background: rgba(124,178,221,.25); }
-    .terrain-row input[type=range]::-webkit-slider-thumb,
-    .avatar-row input[type=range]::-webkit-slider-thumb,
-    .sky-row input[type=range]::-webkit-slider-thumb {
+    .avatar-row input[type=range]::-moz-range-track { height: 2px; background: rgba(124,178,221,.25); }
+    .avatar-row input[type=range]::-webkit-slider-thumb {
       -webkit-appearance: none; width: 9px; height: 9px; margin-top: -3.5px; transform: rotate(45deg);
       background: var(--accent-2); border: 1px solid var(--accent);
       box-shadow: 0 0 8px rgba(124,178,221,.7);
     }
-    .terrain-row input[type=range]::-moz-range-thumb,
-    .avatar-row input[type=range]::-moz-range-thumb,
-    .sky-row input[type=range]::-moz-range-thumb {
+    .avatar-row input[type=range]::-moz-range-thumb {
       width: 8px; height: 8px; border-radius: 0; background: var(--accent-2); border: 1px solid var(--accent);
       box-shadow: 0 0 8px rgba(124,178,221,.7);
     }
 
     /* ---- texture / material slots ---- */
-    .terrain-slot, .avatar-slot, .block-slot {
+    .avatar-slot, .block-slot {
       border: 1px solid var(--line); border-radius: 2px; background: rgba(12,19,28,.7);
     }
-    .terrain-slot:hover, .avatar-slot:hover, .block-slot:hover { border-color: var(--line-2); }
-    .terrain-slot.filled, .avatar-slot.filled, .block-slot.filled {
+    .avatar-slot:hover, .block-slot:hover { border-color: var(--line-2); }
+    .avatar-slot.filled, .block-slot.filled {
       border-color: var(--accent); box-shadow: 0 0 10px rgba(124,178,221,.25);
     }
-    .terrain-slot.drop, .avatar-slot.drop, .block-slot.drop {
+    .avatar-slot.drop, .block-slot.drop {
       border: 1px dashed var(--accent-2); background-color: rgba(124,178,221,.18);
     }
-    .terrain-slot-tag, .avatar-slot-tag {
+    .avatar-slot-tag {
       font: 600 8.5px var(--mono); letter-spacing: .08em; text-transform: uppercase;
       background: rgba(5,9,14,.7); color: var(--text);
     }
-    .terrain-slot.filled .terrain-slot-tag, .avatar-slot.filled .avatar-slot-tag {
+    .avatar-slot.filled .avatar-slot-tag {
       background: rgba(124,178,221,.28); color: var(--bright);
     }
 
     /* ---- avatar groups / cards ---- */
-    .avatar-tabs button, .terrain-panel .seg button, .avatar-presets button {
+    .avatar-tabs button, .avatar-presets button {
       text-transform: uppercase; letter-spacing: .07em; border-radius: 2px;
     }
     .avatar-group, .avatar-mat-card { border: 1px solid var(--line); border-radius: 2px; background: rgba(8,13,20,.45); }
@@ -510,9 +367,9 @@
     .avatar-mat-head { font: 600 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text); }
 
     /* scrollbars inside panels */
-    .terrain-panel, .avatar-panel, .sky-panel, .connect-panel { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
-    .terrain-panel::-webkit-scrollbar, .avatar-panel::-webkit-scrollbar, .sky-panel::-webkit-scrollbar, .connect-panel::-webkit-scrollbar { width: 6px; }
-    .terrain-panel::-webkit-scrollbar-thumb, .avatar-panel::-webkit-scrollbar-thumb, .sky-panel::-webkit-scrollbar-thumb, .connect-panel::-webkit-scrollbar-thumb {
+    .avatar-panel, .connect-panel { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+    .avatar-panel::-webkit-scrollbar, .connect-panel::-webkit-scrollbar { width: 6px; }
+    .avatar-panel::-webkit-scrollbar-thumb, .connect-panel::-webkit-scrollbar-thumb {
       background: var(--line-2); border-radius: 0;
     }
 
@@ -1022,7 +879,7 @@
 
   <div id="hud">
     <b>WASD</b> move · <b>Shift</b> run · <b>E</b> jump (hold to fly) · <b>X</b> crouch · <b>C</b> descend ·
-    drag to orbit · <b>Alt-click</b> focus camera · <b>right-click</b> block / terrain / avatar / sky to edit · <b>Esc</b> recenter / exit
+    drag to orbit · <b>Alt-click</b> focus camera · <b>right-click</b> block / avatar to edit · <b>Esc</b> recenter / exit
     <br><b>Gamepad</b> L-stick move/turn · R-stick camera · <b>R3</b> recenter · <b>A</b> jump (hold to fly) · <b>B</b> crouch · <b>Y</b> toggle fly · <b>RB</b> run
   </div>
 
@@ -1165,10 +1022,8 @@
     import { PlayerController } from './playerController.js';
     import { BlockSummoner } from './blocks.js';
     import { WorldEditor } from './worldEditor.js';
-    import { TerrainEditor } from './terrainEditor.js';
     import { AvatarEditor } from './avatarEditor.js';
     import { AnimEditor } from './animEditor.js';
-    import { SkyEditor } from './skyEditor.js';
     import { CelestialBodies } from 'metaverse-celestial';
     import { MultiplayerManager } from './multiplayer.js';
     import { WorldIO } from './worldIO.js';
@@ -1606,7 +1461,7 @@
       waterDarkness: 0.42,
       addBoundaryFrame: false,
       addOceanSkirt: true,
-      addBrushCursor: true, // brush ring preview while sculpting in the terrain editor
+      addBrushCursor: false,
       // Layer bands: water 28m, sand 29.4m, grass 29.4..36.2m, rock 36.2m+, snow 40.5m+.
     });
     scene.add(terrain.group);
@@ -1647,7 +1502,8 @@
       const dz = (sampleAt(x, z + step) - sampleAt(x, z - step)) / (step * 2);
       return 1 / Math.hypot(dx, 1, dz);
     };
-    const buildVegetationPoints = (t) => {
+    let vegetationSeed = VEGETATION_SEED;
+    const buildVegetationPoints = (t, seed = vegetationSeed) => {
       const { grassStart, grassEnd } = t.textureHeights;
       const minWaterClearance = t.waterLevel + 0.35;
       return createVegetationPointsFromHeightMap({
@@ -1655,7 +1511,7 @@
         samples: t.samples,
         regionSize: t.regionSize,
         count: VEGETATION_CANDIDATES,
-        seed: VEGETATION_SEED,
+        seed,
         mix: VEGETATION_MIX,
         filter: ({ x, y, z, mixItem }) => {
           if (y <= minWaterClearance) return false;
@@ -1675,7 +1531,7 @@
     const vegetation = new VegetationLayer({
       scene,
       points: buildVegetationPoints(terrain),
-      seed: VEGETATION_SEED,
+      seed: vegetationSeed,
       sunDirection: worldSunDirection,
       windDirection: worldWind.direction,
       windSpeed: worldWind.speed,
@@ -1684,12 +1540,17 @@
         mesh.receiveShadow = false;
       },
     }).init();
+    const rebuildVegetation = (nextSeed) => {
+      if (typeof nextSeed === 'number') {
+        vegetationSeed = Math.round(nextSeed);
+        vegetation.seed = vegetationSeed;
+      }
+      vegetation.setPoints(buildVegetationPoints(terrain, vegetationSeed));
+    };
     let vegetationRebuildTimer = null;
     const scheduleVegetationRebuild = () => {
       clearTimeout(vegetationRebuildTimer);
-      vegetationRebuildTimer = setTimeout(() => {
-        vegetation.setPoints(buildVegetationPoints(terrain));
-      }, 80);
+      vegetationRebuildTimer = setTimeout(() => rebuildVegetation(), 80);
     };
     const emitTerrainHeightmapChange = terrain.emitHeightmapChange.bind(terrain);
     terrain.emitHeightmapChange = (...args) => {
@@ -1777,11 +1638,22 @@
 
     let syncEnvironmentLighting = () => {};
     let syncWorldWind = () => {};
-    const skyEditor = new SkyEditor({
-      sky, renderer, clouds, precipitation, celestialBodies,
-      onSunChange: () => syncEnvironmentLighting(),
-      onWindChange: ({ directionDeg, speed }) => syncWorldWind({ directionDeg, speed }),
-    });
+    // Headless sky/atmosphere state controller (zero DOM — driven purely via WebMCP & WorldIO).
+    const initialSunDir = sky.material.uniforms.sunPosition.value;
+    const skyState = {
+      sky,
+      u: sky.material.uniforms,
+      elevation: THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(initialSunDir.y, -1, 1))),
+      azimuth: THREE.MathUtils.radToDeg(Math.atan2(initialSunDir.x, initialSunDir.z)),
+      envIntensityMin: 1.0,
+      envIntensityMax: 2.0,
+      _updateSun() {
+        const phi = THREE.MathUtils.degToRad(90 - this.elevation);
+        const theta = THREE.MathUtils.degToRad(this.azimuth);
+        this.u.sunPosition.value.setFromSphericalCoords(1, phi, theta);
+        syncEnvironmentLighting();
+      },
+    };
 
     // ---- player controller (walk/run/jump/fly + terrain grounding) --------
     const player = new PlayerController({ avatar, terrain, camera, controls });
@@ -1794,10 +1666,6 @@
       scene, player,
       onMesh: (mesh) => bindPBREnvironment(mesh),
     });
-
-    // Terrain sculpting (raise/lower/flatten brushes + settings sidebar). It
-    // rebuilds the controller's terrain collider after each stroke.
-    const terrainEditor = new TerrainEditor({ renderer, camera, controls, terrain, player });
 
     // Avatar customization (shape sliders + textures/materials, two tabs).
     const avatarEditor = new AvatarEditor({ avatar, player, renderer, camera, controls, scene });
@@ -1825,10 +1693,10 @@
       },
     });
 
-    // Right-click world editing: blocks, terrain, avatar, or sky.
+    // Right-click world editing: blocks & avatar (terrain/water/sky/clouds/vegetation are WebMCP-only).
     const editor = new WorldEditor({
       renderer, scene, camera, controls, terrain, blocks, avatar,
-      terrainEditor, avatarEditor, skyEditor, animEditor,
+      avatarEditor, animEditor,
       outline: {
         selectedObjects: outlineSelectedObjects,
         set(objects = []) {
@@ -1885,7 +1753,7 @@
 
 
     const worldIO = new WorldIO({
-      terrain, player, avatar, avatarEditor, skyEditor, blocks, renderer,
+      terrain, player, avatar, avatarEditor, skyEditor: skyState, blocks, renderer,
       multiplayer, scene, modelsUrl: AVATAR_MODELS, clouds,
       getAgentName: () => player.agentName,
     });
@@ -1944,9 +1812,9 @@
     syncEnvironmentLighting = () => {
       worldSunDirection.copy(sky.material.uniforms.sunPosition.value).normalize();
       const elevationMix = THREE.MathUtils.clamp(
-        (skyEditor.elevation - ELEVATION_MIN) / (ELEVATION_MAX - ELEVATION_MIN), 0, 1,
+        (skyState.elevation - ELEVATION_MIN) / (ELEVATION_MAX - ELEVATION_MIN), 0, 1,
       );
-      const intensity = THREE.MathUtils.lerp(skyEditor.envIntensityMin, skyEditor.envIntensityMax, elevationMix);
+      const intensity = THREE.MathUtils.lerp(skyState.envIntensityMin, skyState.envIntensityMax, elevationMix);
       scene.environmentIntensity = intensity;
       for (const m of envMaterials) m.envMapIntensity = intensity;
 
@@ -2087,10 +1955,11 @@
     const webmcp = await installMetaverseWebMCP({
       terrain,
       vegetation,
+      rebuildVegetation,
       player,
       camera,
       controls,
-      skyEditor,
+      skyState,
       celestialBodies,
       clouds,
       precipitation,
@@ -2103,9 +1972,10 @@
         updatePostProcessingOutput();
       },
       syncWorldWind,
+      worldWind,
     });
 
-    window.__dbg = { player, avatar, avatarEditor, animEditor, skyEditor, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection, webmcp }; // TEMP debug handle
+    window.__dbg = { player, avatar, avatarEditor, animEditor, skyState, camera, controls, terrain, vegetation, clouds, precipitation, celestialBodies, sunLight, sunTarget, renderer, dofPass, beerFogDensity, worldWind, worldSunDirection, webmcp }; // TEMP debug handle
   </script>
 </body>
 </html>

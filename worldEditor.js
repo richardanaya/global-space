@@ -1,6 +1,6 @@
 // WorldEditor — click-to-edit world editing for the block system.
 //
-//   • Right-click terrain → context menu → "Add block here" / "Edit terrain".
+//   • Right-click terrain → context menu → "+ Add block here" / "+ Add GLB/GLTF here".
 //   • Right-click a block  → "New block" / "Edit" / "Delete".
 //   • Left-click a block (not yet editing) → a popup offers "Edit" / "Delete".
 //   • Choosing Edit puts the block in edit mode: a transform gizmo attaches and a
@@ -53,7 +53,7 @@ const MATERIAL_HIGHLIGHT = 0xffcc33;
 // (see constructor) so that the X/Y/Z keyboard locks match the Z-up gizmo.
 
 export class WorldEditor {
-  constructor({ renderer, scene, camera, controls, terrain, blocks, avatar, terrainEditor, avatarEditor, skyEditor, animEditor, outline = null }) {
+  constructor({ renderer, scene, camera, controls, terrain, blocks, avatar, avatarEditor, animEditor, outline = null }) {
     this.dom = renderer.domElement;
     this.scene = scene;
     this.camera = camera;
@@ -61,9 +61,7 @@ export class WorldEditor {
     this.terrain = terrain;
     this.blocks = blocks;
     this.avatar = avatar;
-    this.terrainEditor = terrainEditor;
     this.avatarEditor = avatarEditor;
-    this.skyEditor = skyEditor;
     this.animEditor = animEditor;
     this.outline = outline;
 
@@ -412,13 +410,10 @@ export class WorldEditor {
   _onContextMenu(e) {
     e.preventDefault();
     if (this._modal) { this._cancelModal(); return; }   // right-click cancels a modal transform
-    if (this.terrainEditor?.active) return;             // sculpting owns the pointer
     if (this.animEditor?.active) return;                // animation editor owns the pointer
     const hit = this._pick(e.clientX, e.clientY);
     if (!hit) {
-      this._showMenu(e.clientX, e.clientY, [
-        { label: 'Edit sky…', action: () => this._openSkyEditor() },
-      ]);
+      this._hideMenu();
       return;
     }
     if (hit.type === 'avatar') {
@@ -431,7 +426,6 @@ export class WorldEditor {
       this._showMenu(e.clientX, e.clientY, [
         { label: '+ Add block here', action: () => this._edit(this.blocks.addAt(point)) },
         { label: '+ Add GLB/GLTF here', action: () => this._pickAndAddModel(point) },
-        { label: 'Edit terrain', action: () => this._openTerrainEditor() },
       ]);
     } else {
       const block = hit.block;
@@ -480,7 +474,6 @@ export class WorldEditor {
       this._down = null;
       return;
     }
-    if (this.terrainEditor?.active) { this._down = null; return; } // sculpting owns the pointer
     if (e.button !== 0 || !this._down || this.gizmo.dragging) { this._down = null; return; }
     const moved = Math.hypot(e.clientX - this._down.x, e.clientY - this._down.y);
     this._down = null;
@@ -740,12 +733,10 @@ export class WorldEditor {
     });
   }
 
-  _openTerrainEditor() { this._deselect(); this._hideMenu(); this.avatarEditor?.close(); this.skyEditor?.close(); this.animEditor?.exit(); this.terrainEditor?.open(); }
-  _openAvatarEditor() { this._deselect(); this._hideMenu(); this.terrainEditor?.close(); this.skyEditor?.close(); this.animEditor?.exit(); this.avatarEditor?.open(); }
-  _openSkyEditor() { this._deselect(); this._hideMenu(); this.terrainEditor?.close(); this.avatarEditor?.close(); this.animEditor?.exit(); this.skyEditor?.open(); }
+  _openAvatarEditor() { this._deselect(); this._hideMenu(); this.animEditor?.exit(); this.avatarEditor?.open(); }
   _openAnimEditor() {
     this._deselect(); this._hideMenu();
-    this.terrainEditor?.close(); this.avatarEditor?.close(); this.skyEditor?.close();
+    this.avatarEditor?.close();
     // Freeze the avatar in a still T-pose and frame the camera on it, then hand
     // control to the BVH/IK animation editor (markers, timeline, gizmo).
     this.blocks.player?.enterPose();
@@ -784,9 +775,7 @@ export class WorldEditor {
       if (isPanelOpen(this.menu)) { this._hideMenu(); return; }
       this._hideMenu();
       this._deselect();
-      this.terrainEditor?.close();
       this.avatarEditor?.close();
-      this.skyEditor?.close();
       return;
     }
     if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
@@ -810,8 +799,6 @@ export class WorldEditor {
     if (block?.isAttachment) {
       // Editing a body attachment should put the avatar into its edit/pose mode
       // so the character is frozen while the bone-local attachment transform is adjusted.
-      this.terrainEditor?.close();
-      this.skyEditor?.close();
       this.animEditor?.exit();
       this.avatarEditor?.open();
     }

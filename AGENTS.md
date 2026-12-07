@@ -10,10 +10,9 @@ metaverse-world/
 ├── playerController.js    # Rapier kinematic character controller + UAL1 locomotion
 ├── blocks.js              # BlockSummoner (buildable primitives + PBR faces)
 ├── worldEditor.js         # Blender-style G/R/S modal transforms + GLB import
-├── terrainEditor.js       # Height/texture brush editor for TerrainRegion
 ├── avatarEditor.js        # Ruth2 shape sliders + skin/PBR material editor
 ├── animEditor.js          # FK + 2-bone IK keyframe editor + BVH export
-├── skyEditor.js           # Atmosphere, clouds, wind, precipitation UI
+├── webmcp.js              # W3C WebMCP tools for terrain, water, sky, clouds, celestials, vegetation & entities
 ├── multiplayer.js         # Serverless copy-paste SDP WebRTC star relay
 ├── worldIO.js             # JSON world entity import/export
 ├── scriptWorker.js        # Web Worker sandbox for object onClick scripts
