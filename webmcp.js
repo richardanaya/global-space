@@ -867,6 +867,7 @@ export async function installGlobalSpaceWebMCP({
       grounded: Boolean(player?.grounded),
       flying: Boolean(player?.flying),
       crouching: Boolean(player?.crouching),
+      sitting: Boolean(player?.sitting),
       active: Boolean(player?.active),
       navigation: player?.getNavigationState?.() ?? { active: false },
       animationState: player?._stateKey ?? null,
@@ -1859,6 +1860,7 @@ export async function installGlobalSpaceWebMCP({
               yaw: { type: 'number', description: 'Facing yaw in radians.' },
               flying: { type: 'boolean', description: 'Enable or disable free 3D flight / orbital zero-G hover.' },
               crouching: { type: 'boolean', description: 'Toggle crouching stance.' },
+              sitting: { type: 'boolean', description: 'Toggle sitting on the ground.' },
               agentName: { type: 'string', description: 'Operator / agent display name.' },
               recenterCamera: { type: 'boolean', description: 'If true, snaps chase camera cleanly behind the player.' },
             },
@@ -1882,11 +1884,17 @@ export async function installGlobalSpaceWebMCP({
                 player.flying = args.flying;
                 if (args.flying) {
                   player.crouching = false;
+                  player.sitting = false;
                   player._vy = 0;
                 }
               }
               if (typeof args.crouching === 'boolean' && !player.flying) {
                 player.crouching = args.crouching;
+                if (args.crouching) player.sitting = false;
+              }
+              if (typeof args.sitting === 'boolean' && !player.flying) {
+                player.sitting = args.sitting;
+                if (args.sitting) player.crouching = false;
               }
               if (typeof args.yaw === 'number') {
                 player.yaw = args.yaw;
@@ -1912,6 +1920,7 @@ export async function installGlobalSpaceWebMCP({
               yaw: player.yaw,
               flying: player.flying,
               crouching: player.crouching,
+              sitting: Boolean(player.sitting),
               spaceFactor: typeof getSpaceFactor === 'function' ? Number(getSpaceFactor().toFixed(3)) : 0,
             });
           },
@@ -2811,7 +2820,7 @@ export async function installGlobalSpaceWebMCP({
           inputSchema: {
             type: 'object',
             properties: {
-              clip: { type: 'string', description: 'Built-in locomotion state key (stand, walk, run, sprint, crouchIdle, crouchWalk, jump, jumpLoop, jumpLand, hover).' },
+              clip: { type: 'string', description: 'Built-in locomotion state key (stand, walk, run, sprint, crouchStart, crouchIdle, crouchWalk, sitStart, sitIdle, jump, jumpLoop, jumpLand, hover).' },
               loop: { type: 'boolean' },
               fade: { type: 'number', minimum: 0, maximum: 2 },
               speed: { type: 'number', minimum: 0, maximum: 4 },

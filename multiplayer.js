@@ -39,8 +39,11 @@ const LOCO_ANIMS = {
   jumpLoop: 'Jump_Loop',
   jumpLand: 'Jump_Land',
   hover: 'Hover_Loop',
+  crouchStart: 'Crouch_Start',
   crouchIdle: 'Crouch_Idle_Loop',
   crouchWalk: 'Crouch_Fwd_Loop',
+  sitStart: 'Sit_Start',
+  sitIdle: 'Sit_Loop',
 };
 
 function lerpAngle(a, b, t) {
@@ -765,7 +768,8 @@ export class MultiplayerManager {
       if (msg.anim && msg.anim !== r.anim) {
         r.anim = msg.anim;
         const clip = r.clips[msg.anim] ?? r.clips.stand;
-        if (clip) r.avatar.crossFadeTo(clip, 0.2, true);
+        const oneShot = msg.anim === 'jump' || msg.anim === 'jumpLand' || msg.anim === 'crouchStart' || msg.anim === 'sitStart';
+        if (clip) r.avatar.crossFadeTo(clip, 0.2, !oneShot);
       }
       if (msg.speed != null) r.avatar.setSpeed(msg.speed);
 

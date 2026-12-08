@@ -32,8 +32,11 @@ const LOCO_ANIMS = {
   jumpLoop: 'Jump_Loop',
   jumpLand: 'Jump_Land',
   hover: 'Hover_Loop',
+  crouchStart: 'Crouch_Start',
   crouchIdle: 'Crouch_Idle_Loop',
   crouchWalk: 'Crouch_Fwd_Loop',
+  sitStart: 'Sit_Start',
+  sitIdle: 'Sit_Loop',
 };
 
 // Tunables are in avatar-local meters, multiplied by the avatar's world scale so
@@ -112,6 +115,11 @@ export class PlayerController {
     this.yaw = avatar.group.rotation.y;
     this.grounded = true;
     this.crouching = false;
+    this.sitting = false;
+    this._prevCrouching = false;
+    this._prevSitting = false;
+    this._crouchEntryTimer = 0;
+    this._sitEntryTimer = 0;
 
     // Velocity & momentum state (world units / s)
     this._velX = 0;          // smoothed grounded/air horizontal velocity
@@ -431,6 +439,9 @@ export class PlayerController {
       if (tgt && curY < 110 && Math.abs(tgt.y - curY) < 4) this._exitFlight();
     }
     this.crouching = false;
+    this.sitting = false;
+    this._crouchEntryTimer = 0;
+    this._sitEntryTimer = 0;
     this._autopilot = {
       target: tgt,
       speed,
@@ -461,6 +472,7 @@ export class PlayerController {
   triggerJump() {
     if (this.posing) this.exitPose();
     this.crouching = false;
+    this.sitting = false;
     if (this.flying) this._exitFlight();
     this._jumpBufferTimer = JUMP_BUFFER_TIME;
   }
@@ -596,6 +608,9 @@ export class PlayerController {
     const wasGrounded = this.grounded;
     this.flying = true;
     this.crouching = false;
+    this.sitting = false;
+    this._crouchEntryTimer = 0;
+    this._sitEntryTimer = 0;
     this._jumpForwardBoost = 0;
     this._jumpBufferTimer = 0;
     this._landTimer = 0;
@@ -681,8 +696,27 @@ export class PlayerController {
       }
       // X always toggles crouch. C toggles too (grounded), but also falls through
       // to the movement-key set so it still descends while flying.
-      if (c === 'KeyX') { e.preventDefault(); if (!this.flying && this.grounded) this.crouching = !this.crouching; return; }
-      if (c === 'KeyC' && !e.repeat && !this.flying && this.grounded) this.crouching = !this.crouching;
+      if (c === 'KeyX') {
+        e.preventDefault();
+        if (!this.flying && this.grounded) {
+          this.crouching = !this.crouching;
+          if (this.crouching) this.sitting = false;
+        }
+        return;
+      }
+      if (c === 'KeyC' && !e.repeat && !this.flying && this.grounded) {
+        this.crouching = !this.crouching;
+        if (this.crouching) this.sitting = false;
+      }
+      // Z toggles sitting on the ground (grounded only).
+      if (c === 'KeyZ' && !e.repeat) {
+        e.preventDefault();
+        if (!this.flying && this.grounded) {
+          this.sitting = !this.sitting;
+          if (this.sitting) this.crouching = false;
+        }
+        return;
+      }
       // PgUp/PgDn fly up/down; pressing either while grounded takes off into flight.
       if ((c === 'PageUp' || c === 'PageDown') && !this.flying) {
         this._enterFlight({ takeoffPop: c === 'PageUp' });
@@ -753,7 +787,14 @@ export class PlayerController {
     }
 
     if (this.crouching) {
-      return (movingInput || turningInPlace) ? 'crouchWalk' : 'crouchIdle';
+      if (movingInput || turningInPlace) return 'crouchWalk';
+      if (this._crouchEntryTimer > 0 && this._clips?.crouchStart) return 'crouchStart';
+      return 'crouchIdle';
+    }
+
+    if (this.sitting) {
+      if (this._sitEntryTimer > 0 && this._clips?.sitStart) return 'sitStart';
+      return this._clips?.sitIdle ? 'sitIdle' : 'crouchIdle';
     }
 
     // Input-driven state transitions prevent braking from stepping sprint -> run -> walk -> stand
@@ -775,7 +816,7 @@ export class PlayerController {
     const prev = this._stateKey;
     this._stateKey = key;
     const clip = this._clips[key] ?? this._clips.stand;
-    const oneShot = key === 'jump' || key === 'jumpLand';
+    const oneShot = key === 'jump' || key === 'jumpLand' || key === 'crouchStart' || key === 'sitStart';
     let fade = FADE_NORMAL;
     if (!prev) fade = 0;
     else if (key === 'jump') fade = FADE_SNAP;
@@ -783,6 +824,7 @@ export class PlayerController {
     else if (prev === 'jump' && key === 'jumpLoop') fade = 0.24;
     else if (prev === 'jumpLoop' || prev === 'jumpLand') fade = FADE_FAST;
     else if (prev === 'hover' || key === 'hover') fade = 0.30;
+    else if ((prev === 'crouchStart' && key === 'crouchIdle') || (prev === 'sitStart' && key === 'sitIdle')) fade = 0.18;
     else if ((prev === 'run' && key === 'sprint') || (prev === 'sprint' && key === 'run')) fade = 0.28;
     this.avatar.crossFadeTo(clip, fade, !oneShot);
     if (!fade) this.avatar.update(0);
@@ -1059,7 +1101,32 @@ export class PlayerController {
     if (pad.toggleFly) {
       if (this.flying) this._exitFlight(); else this._enterFlight({ takeoffPop: true });
     }
-    if (pad.toggleCrouch && !this.flying && this.grounded) this.crouching = !this.crouching;
+    if (pad.toggleCrouch && !this.flying && this.grounded) {
+      this.crouching = !this.crouching;
+      if (this.crouching) this.sitting = false;
+    }
+
+    // Auto-stand from ground sit if player starts moving or jumps
+    if (this.sitting && (inp.forward || inp.back || inp.left || inp.right || this._jumpBufferTimer > 0)) {
+      this.sitting = false;
+    }
+
+    // Detect crouch/sit entry transitions so non-looping entry plays once before looping end hold
+    if (this.crouching && !this._prevCrouching) {
+      this.sitting = false;
+      this._crouchEntryTimer = Math.max(0, (this._clips?.crouchStart?.duration ?? 0) - 0.14);
+    } else if (!this.crouching) {
+      this._crouchEntryTimer = 0;
+    }
+    this._prevCrouching = this.crouching;
+
+    if (this.sitting && !this._prevSitting) {
+      this.crouching = false;
+      this._sitEntryTimer = Math.max(0, (this._clips?.sitStart?.duration ?? 0) - 0.14);
+    } else if (!this.sitting) {
+      this._sitEntryTimer = 0;
+    }
+    this._prevSitting = this.sitting;
 
     // ---- gamepad A / mobile jump: tap = jump, hold = take off into flight ----
     if (pad.aDown && !this.flying && (this.grounded || this._coyoteTimer > 0) && this._padAAt == null) {
@@ -1116,6 +1183,8 @@ export class PlayerController {
     // ---- timers ----
     if (this._jumpBufferTimer > 0) this._jumpBufferTimer = Math.max(0, this._jumpBufferTimer - dt);
     if (this._landTimer > 0) this._landTimer = Math.max(0, this._landTimer - dt);
+    if (this._crouchEntryTimer > 0) this._crouchEntryTimer = Math.max(0, this._crouchEntryTimer - dt);
+    if (this._sitEntryTimer > 0) this._sitEntryTimer = Math.max(0, this._sitEntryTimer - dt);
 
     // ---- horizontal + vertical locomotion ----
     let dx = 0, dy = 0, dz = 0;
