@@ -24,7 +24,8 @@ import {
   listBones,
   syncBoneToAllParts,
 } from 'global-space-avatar';
-import { PRIMITIVE_SHAPES, createFloatingLabelSprite } from './primitives.js';
+import { createFloatingLabelSprite } from './primitives.js';
+import { compileVrmlToGlbDataUrl } from './vrmlCompiler.js';
 
 const WINDLIGHT_PRESETS = {
   tropical_noon: {
@@ -405,6 +406,8 @@ export async function installGlobalSpaceWebMCP({
   avatarState,
   blocks,
   primitives,
+  worldModels,
+  inventory,
   multiplayer,
   bindPBREnvironment,
   camera,
@@ -421,8 +424,6 @@ export async function installGlobalSpaceWebMCP({
   worldIO,
   syncWorldWind,
   worldWind,
-  atomicPlatform,
-  beachPalms,
   getSpaceFactor,
 }) {
   const skyCtrl = skyState ?? skyEditor ?? null;
@@ -482,8 +483,8 @@ export async function installGlobalSpaceWebMCP({
     dofEnabled: Boolean(dofPass?.enabled),
   });
 
-  // ---- Shared Second Life runtime helpers (Landmarks, Radar, Social Chat, Emotes) ----
-  const importedModels = []; // { id, name, url, object, body, collider }
+  // ---- Shared runtime helpers (Landmarks, Radar, Social Chat, Emotes) ----
+  const getModelsList = () => (worldModels?.items ?? []);
   const customLandmarks = new Map(); // slug -> { name, description, position, yaw, flying }
   const chatHistory = []; // last 80 local + P2P chat messages
   const speechBubbles = new Map(); // key ('local' | playerId) -> { sprite, anchor, expiresAt, duration }
@@ -512,17 +513,6 @@ export async function installGlobalSpaceWebMCP({
 
   const getBuiltinLandmarks = () => {
     const out = [];
-    if (atomicPlatform?.deckPos) {
-      const p = atomicPlatform.deckPos;
-      out.push({
-        name: 'science_platform',
-        builtin: true,
-        description: 'Atomic-Age Googie coastal observation pavilion deck overlooking the turquoise bay.',
-        position: [Number(p.x.toFixed(2)), Number((p.y + 0.15).toFixed(2)), Number(p.z.toFixed(2))],
-        yaw: atomicPlatform.oceanYaw ?? 0,
-        flying: false,
-      });
-    }
     const beachX = -16.6, beachZ = 6.9;
     const beachY = terrain ? sampleTerrainHeightAt(terrain, beachX, beachZ) : 31;
     out.push({
@@ -630,7 +620,7 @@ export async function installGlobalSpaceWebMCP({
       const r = Math.max(blk.mesh.scale.x, blk.mesh.scale.y, blk.mesh.scale.z) * 0.65;
       return { center: wp.toArray(), radius: Math.max(0.8, r), label: targetId, kind: 'block' };
     }
-    const glb = importedModels.find((m) => m.id === targetId || m.name === targetId);
+    const glb = worldModels?.get?.(targetId) ?? getModelsList().find((m) => m.id === targetId || m.name === targetId);
     if (glb) {
       const box = new THREE.Box3().setFromObject(glb.object);
       const center = new THREE.Vector3();
@@ -891,14 +881,13 @@ export async function installGlobalSpaceWebMCP({
     let cur = hitObj;
     while (cur) {
       if (cur === terrain?.terrainMesh) return { kind: 'terrain', id: 'terrain', name: 'terrain' };
-      if (atomicPlatform?.group && cur === atomicPlatform.group) return { kind: 'landmark', id: 'science_platform', name: 'science_platform' };
       if (cur.userData?.mcpId) return { kind: 'block', id: cur.userData.mcpId, name: cur.name || cur.userData.mcpId };
       if (primitives?.items) {
         for (const [id, rec] of primitives.items) {
           if (rec.mesh === cur) return { kind: 'primitive', id, shape: rec.shape, name: rec.name, parentId: rec.parentId };
         }
       }
-      for (const glb of importedModels) {
+      for (const glb of getModelsList()) {
         if (glb.object === cur) return { kind: 'glb', id: glb.id, name: glb.name };
       }
       cur = cur.parent;
@@ -1015,7 +1004,7 @@ export async function installGlobalSpaceWebMCP({
               const m = measure(pos);
               if (m.distance <= maxR) nearbyObjects.push({ id: b.mesh.userData.mcpId ?? 'block', kind: 'block', position: pos, ...m });
             }
-            for (const glb of importedModels) {
+            for (const glb of getModelsList()) {
               const pos = glb.object.position.toArray().map((n) => Number(n.toFixed(2)));
               const m = measure(pos);
               if (m.distance <= maxR) nearbyObjects.push({ id: glb.id, kind: 'glb', name: glb.name, position: pos, ...m });
@@ -1085,10 +1074,8 @@ export async function installGlobalSpaceWebMCP({
               ).normalize();
             }
 
-            const targets = [...(blocks?.meshes?.() ?? []), ...(primitives?.meshes?.() ?? [])];
+            const targets = [...(blocks?.meshes?.() ?? []), ...(primitives?.meshes?.() ?? []), ...(worldModels?.meshes?.() ?? [])];
             if (terrain?.group?.visible && terrain?.terrainMesh) targets.push(terrain.terrainMesh);
-            if (atomicPlatform?.group?.visible) targets.push(atomicPlatform.group);
-            for (const glb of importedModels) targets.push(glb.object);
 
             const rc = new THREE.Raycaster(orig, dir, 0.05, maxDist);
             const hits = rc.intersectObjects(targets, true).filter((h) => !h.object.isSprite);
@@ -1117,12 +1104,12 @@ export async function installGlobalSpaceWebMCP({
         },
         {
           name: 'world_landmarks',
-          description: 'Second Life Landmarks & Teleport: list built-in/saved landmarks (science_platform, island_beach, mountain_summit, sky_clouds, outer_space_orbit), save your current spot, delete custom landmarks, or teleport directly to any landmark.',
+          description: 'Second Life Landmarks & Teleport: list built-in/saved landmarks (island_beach, mountain_summit, sky_clouds, outer_space_orbit), save your current spot, delete custom landmarks, or teleport directly to any landmark.',
           inputSchema: {
             type: 'object',
             properties: {
               action: { type: 'string', enum: ['list', 'save', 'delete', 'teleport'] },
-              name: { type: 'string', description: 'Landmark slug/name (e.g. "science_platform", "outer_space_orbit", or your custom name).' },
+              name: { type: 'string', description: 'Landmark slug/name (e.g. "island_beach", "outer_space_orbit", or your custom name).' },
               description: { type: 'string', description: 'Optional description when saving a custom landmark.' },
               position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Optional explicit [x, y, z] when saving; defaults to current player position.' },
               yaw: { type: 'number' },
@@ -1867,7 +1854,7 @@ export async function installGlobalSpaceWebMCP({
             type: 'object',
             properties: {
               position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'World [x, y, z] feet position (set y >= 265 with flying:true for outer space).' },
-              landmark: { type: 'string', description: 'Optional landmark name (e.g. "science_platform", "island_beach", "mountain_summit", "outer_space_orbit").' },
+              landmark: { type: 'string', description: 'Optional landmark name (e.g. "island_beach", "mountain_summit", "outer_space_orbit").' },
               snapToGround: { type: 'boolean', description: 'If true with position [x, y, z], automatically sets Y flush with the terrain surface.' },
               yaw: { type: 'number', description: 'Facing yaw in radians.' },
               flying: { type: 'boolean', description: 'Enable or disable free 3D flight / orbital zero-G hover.' },
@@ -1937,7 +1924,7 @@ export async function installGlobalSpaceWebMCP({
             properties: {
               action: { type: 'string', enum: ['move_to', 'face', 'jump', 'stop', 'status'], description: 'Navigation command (default "move_to").' },
               target: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Destination world [x, y, z].' },
-              landmark: { type: 'string', description: 'Named landmark destination (e.g. "science_platform", "island_beach", "outer_space_orbit").' },
+              landmark: { type: 'string', description: 'Named landmark destination (e.g. "island_beach", "mountain_summit", "outer_space_orbit").' },
               targetId: { type: 'string', description: 'Object ID ("prim-1", "group-1", "block-1", "glb-1") or peer name to approach or face.' },
               direction: { type: 'string', enum: ['sun', 'moon'], description: 'For action="face": turn smoothly toward the live Sun or Moon.' },
               speed: { type: 'string', enum: ['walk', 'run', 'sprint', 'fly'], description: 'Locomotion gait (default "walk").' },
@@ -2390,9 +2377,8 @@ export async function installGlobalSpaceWebMCP({
       ],
     }),
 
-    // --- World Building & Orbital Space-Station Construction Entity (Blocks + Imported GLB Models) ---
+    // --- World Building & VRML/GLB Object Entity ---
     (() => {
-      let nextModelId = 1;
       let nextBlockId = 1;
       const _tmpPos = new THREE.Vector3();
       const _tmpQuat = new THREE.Quaternion();
@@ -2419,316 +2405,141 @@ export async function installGlobalSpaceWebMCP({
           metalness: faces[0]?.values?.metalness ?? 0,
         };
       };
-      const serializeModel = (m) => ({
-        id: m.id,
-        kind: 'glb',
-        name: m.name,
-        url: m.url,
-        worldPosition: m.object.position.toArray().map((n) => Number(n.toFixed(3))),
-        rotation: [m.object.rotation.x, m.object.rotation.y, m.object.rotation.z].map((n) => Number(n.toFixed(3))),
-        scale: m.object.scale.toArray().map((n) => Number(n.toFixed(3))),
-        collidable: Boolean(m.collider),
-      });
       const listObjects = () => {
         const primList = primitives?.list?.() ?? { primitives: [], groups: [] };
-        return {
-          blocks: (blocks?.blocks ?? []).map(serializeBlock),
-          primitives: primList.primitives,
-          groups: primList.groups,
-          models: importedModels.map(serializeModel),
+        const out = {
+          models: worldModels ? worldModels.list() : [],
         };
+        if (blocks?.blocks?.length) out.blocks = blocks.blocks.map(serializeBlock);
+        if (primList.primitives.length) out.primitives = primList.primitives;
+        if (primList.groups.length) out.groups = primList.groups;
+        return out;
       };
 
-      const defaultAheadPosition = (dist = 4.0) => {
+      const defaultAheadPosition = (dist = 5.0, snapToGround = true) => {
         const p = avatar?.group?.position ?? new THREE.Vector3();
         const yaw = player?.yaw ?? 0;
-        return [
-          Number((p.x + Math.cos(yaw) * dist).toFixed(3)),
-          Number(p.y.toFixed(3)),
-          Number((p.z - Math.sin(yaw) * dist).toFixed(3)),
-        ];
-      };
-
-      const primitiveItemProperties = {
-        shape: {
-          type: 'string',
-          enum: PRIMITIVE_SHAPES,
-          description: 'Parametric primitive geometry: box, sphere, dome (upper cupola), cylinder, cone, torus (flat XZ ring unless vertical:true), capsule, ring (extruded flat disc or hollow deck), tube (3D CatmullRom spline pipe), wedge (walkable ramp rising along +Z), arch, or plane.',
-        },
-        name: { type: 'string', description: 'Optional display name.' },
-        parentId: { type: 'string', description: 'Optional group ID (e.g. "group-1") so position/rotation/scale are local to that parent group.' },
-        position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'World [x, y, z] (or local to parentId / batch origin).' },
-        rotation: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Euler [rx, ry, rz] in radians.' },
-        rotationDeg: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Euler [rx, ry, rz] in degrees (takes precedence over rotation).' },
-        scale: {
-          oneOf: [
-            { type: 'number' },
-            { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-          ],
-          description: 'Uniform scale number or [sx, sy, sz] scale vector.',
-        },
-        size: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Shorthand [width, height, depth] for box/wedge/plane.' },
-        width: { type: 'number', minimum: 0.01 },
-        height: { type: 'number', minimum: 0.01 },
-        depth: { type: 'number', minimum: 0.01 },
-        radius: { type: 'number', minimum: 0.01 },
-        radiusTop: { type: 'number', minimum: 0 },
-        radiusBottom: { type: 'number', minimum: 0 },
-        innerRadius: { type: 'number', minimum: 0, description: 'Hollow hole radius for ring decks.' },
-        outerRadius: { type: 'number', minimum: 0.05, description: 'Outer radius for ring decks.' },
-        thickness: { type: 'number', minimum: 0.02, description: 'Vertical deck thickness for ring.' },
-        bevel: { type: 'boolean', description: 'Add chamfered bevel edge on extruded ring decks.' },
-        tube: { type: 'number', minimum: 0.01, description: 'Tube cross-section radius for torus, arch, or tube.' },
-        arc: { type: 'number', minimum: 0.1, maximum: 6.29, description: 'Sweep angle in radians for torus/arch.' },
-        length: { type: 'number', minimum: 0.01, description: 'Shaft length for capsule.' },
-        thetaLength: { type: 'number', minimum: 0.15, maximum: 3.15, description: 'Polar angle sweep for sphere/dome (default PI/2 for dome).' },
-        points: {
-          type: 'array',
-          items: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-          minItems: 2,
-          description: 'Control points [[x,y,z], ...] for shape="tube" 3D spline struts/cables.',
-        },
-        closed: { type: 'boolean', description: 'Close spline loop for shape="tube".' },
-        segments: { type: 'integer', minimum: 3, maximum: 128 },
-        vertical: { type: 'boolean', description: 'For torus: orient upright in XY plane instead of horizontal XZ.' },
-        horizontal: { type: 'boolean', description: 'For plane: orient flat in XZ plane.' },
-        openEnded: { type: 'boolean', description: 'For cylinder/cone: omit top & bottom caps.' },
-        color: { type: 'string', description: 'Hex color string e.g. "#e8f0f6".' },
-        roughness: { type: 'number', minimum: 0, maximum: 1 },
-        metalness: { type: 'number', minimum: 0, maximum: 1 },
-        emissive: { type: 'string', description: 'Emissive glow hex color e.g. "#4ef0ff".' },
-        emissiveIntensity: { type: 'number', minimum: 0, maximum: 8, description: 'HDR glow intensity (triggers filmic bloom!).' },
-        opacity: { type: 'number', minimum: 0, maximum: 1, description: 'Material opacity (< 1 enables transparent glass).' },
-        wireframe: { type: 'boolean' },
-        doubleSide: { type: 'boolean' },
-        textureUrl: { type: 'string', description: 'Optional albedo image URL.' },
-        repeatX: { type: 'number', minimum: 0.1, maximum: 64 },
-        repeatY: { type: 'number', minimum: 0.1, maximum: 64 },
-        collidable: { type: 'boolean', description: 'Build solid walkable Rapier trimesh collider (default true for opaque static primitives).' },
-        snapToGround: { type: 'boolean', description: 'If true, automatically sets Y flush with the terrain height at [x, z].' },
-        light: {
-          oneOf: [
-            { type: 'null' },
-            {
-              type: 'object',
-              properties: {
-                color: { type: 'string', description: 'PointLight hex color (defaults to primitive color).' },
-                intensity: { type: 'number', minimum: 0, maximum: 60, description: 'Light intensity (default 4.0).' },
-                distance: { type: 'number', minimum: 0.5, maximum: 160, description: 'Light falloff range in meters (default 18).' },
-                decay: { type: 'number', minimum: 0, maximum: 4 },
-              },
-            },
-          ],
-          description: 'Attach a real dynamic PointLight to illuminate nearby surfaces (Second Life prim light!).',
-        },
-        hoverText: { type: ['string', 'null'], description: 'Floating 3D hover text label above the object (Second Life llSetText!). Pass null to clear.' },
-        hoverTextColor: { type: 'string', description: 'Hex color for hoverText (default "#f0f7ff").' },
-        hoverTextHeight: { type: 'number', description: 'Optional local Y offset for hoverText.' },
-        spin: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Continuous angular velocity [rx, ry, rz] rad/s.' },
-        bob: {
-          type: 'object',
-          properties: {
-            amplitude: { type: 'number', minimum: 0, maximum: 20 },
-            speed: { type: 'number', minimum: 0, maximum: 20 },
-          },
-          description: 'Gentle vertical sinusoidal floating animation.',
-        },
-      };
-
-      const applyBlockStyle = async (block, opts = {}) => {
-        const faceIndices = typeof opts.faceIndex === 'number'
-          ? [THREE.MathUtils.clamp(Math.round(opts.faceIndex), 0, 5)]
-          : [0, 1, 2, 3, 4, 5];
-        for (const fi of faceIndices) {
-          const st = blocks.materialStateFor(block, fi);
-          if (!st) continue;
-          if (typeof opts.color === 'string') st.tint = opts.color;
-          if (typeof opts.tint === 'string') st.tint = opts.tint;
-          if (typeof opts.roughness === 'number') st.values.roughness = THREE.MathUtils.clamp(opts.roughness, 0, 1);
-          if (typeof opts.metalness === 'number') st.values.metalness = THREE.MathUtils.clamp(opts.metalness, 0, 1);
-          if (typeof opts.alpha === 'number') st.values.alpha = THREE.MathUtils.clamp(opts.alpha, 0, 1);
-          if (typeof opts.normalIntensity === 'number') st.values.normalIntensity = opts.normalIntensity;
-          if (typeof opts.repeatX === 'number') st.values.repeatX = opts.repeatX;
-          if (typeof opts.repeatY === 'number') st.values.repeatY = opts.repeatY;
-          if (opts.textureUrl) {
-            const img = await loadImageFromUrl(opts.textureUrl);
-            blocks.setMaterialTexture(block, fi, opts.textureChannel ?? 'map', opts.textureUrl, img);
-          } else {
-            blocks.applyMaterialState(block, fi);
-          }
+        const x = p.x + Math.cos(yaw) * dist;
+        const z = p.z - Math.sin(yaw) * dist;
+        let y = p.y;
+        if (snapToGround && terrain) {
+          const gy = sampleTerrainHeightAt(terrain, x, z);
+          if (!player?.flying || p.y <= gy + 12) y = gy;
         }
-        if (typeof opts.script === 'string') {
-          block.mesh.userData.attachments = [{ name: 'script.js', type: 'text/javascript', content: opts.script }];
-        }
+        return [Number(x.toFixed(3)), Number(y.toFixed(3)), Number(z.toFixed(3))];
       };
 
       return mcp.registerEntity('builder', {
         type: 'builder',
-        description: 'Build parametric 3D primitives (box, sphere, dome, cylinder, cone, torus, capsule, ring, tube, wedge, arch, plane), hierarchical animated assemblies, solid blocks, and imported GLB/glTF 3D models anywhere on the island or floating in outer space (e.g. orbital space stations) with PBR, emissive glow, glass transparency, and Rapier collision.',
+        description: 'Create 3D world objects from plain-text VRML97 (.wrl) definitions or GLB/glTF URLs, list all placed world objects, and transform/clone/delete/clear them with PBR lighting and Rapier collision.',
         getState: listObjects,
         tools: [
           {
             name: 'object_list',
-            description: 'List all placed primitives, hierarchical groups, building blocks, and imported GLB/glTF world models with their IDs and world transforms.',
+            description: 'List ALL placed world objects — including default starter GLB models (such as Science Platform and Beach Palms), VRML-created objects, and imported GLB/glTF models — with their IDs (e.g. "glb-1") and world transforms. Every listed object can be updated, cloned, or deleted via object_update.',
             inputSchema: { type: 'object', properties: {} },
             async execute() { return mcpResult(listObjects()); },
           },
           {
-            name: 'object_create_primitive',
-            description: 'Create a parametric 3D primitive (box, sphere, dome, cylinder, cone, torus, capsule, ring, tube, wedge, arch, plane) anywhere on the island or floating in outer space, with PBR/emissive/glass materials, optional spin/bob animation, parent group, and solid Rapier trimesh collision.',
-            inputSchema: {
-              type: 'object',
-              properties: primitiveItemProperties,
-              required: ['shape'],
-            },
-            async execute(args = {}) {
-              if (!primitives) return mcpResult({ error: 'primitives unavailable' });
-              const spec = { ...args };
-              if (!spec.parentId && !Array.isArray(spec.position)) {
-                spec.position = defaultAheadPosition(4.0);
-              }
-              if (spec.snapToGround && !spec.parentId && Array.isArray(spec.position) && terrain) {
-                const gy = sampleTerrainHeightAt(terrain, spec.position[0], spec.position[2]);
-                const halfH = spec.shape === 'dome' ? 0 : (spec.height ?? spec.size?.[1] ?? (spec.radius ? spec.radius * 2 : 1)) * 0.5;
-                spec.position = [spec.position[0], Number((gy + halfH).toFixed(3)), spec.position[2]];
-              }
-              return mcpResult(await primitives.createPrimitive(spec));
-            },
-          },
-          {
-            name: 'object_create_batch',
-            description: 'Build an entire multi-primitive 3D architectural assembly (e.g., orbital space station, dome observatory, pagoda, bridge, monument) in one atomic call under a shared parent group with local coordinates, optional group spin/bob animation, and Rapier colliders.',
+            name: 'object_create_vrml',
+            description: 'Create a 3D object from plain-text VRML97 (#VRML V2.0 utf8) source using Box, Sphere, Cylinder, Cone, Extrusion, IndexedFaceSet, ElevationGrid, Transform (translation/rotation/scale/children), DEF/USE instancing, and Appearance/Material (diffuseColor, emissiveColor, shininess, transparency). Compiles to a PBR GLB, places it in the world (with Rapier collision), and optionally saves it into Inventory so it can be previewed or placed again.',
             inputSchema: {
               type: 'object',
               properties: {
-                name: { type: 'string', description: 'Assembly group name (e.g. "orbital-station").' },
-                origin: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'World [x, y, z] origin of the assembly. Defaults 6m ahead of player if omitted.' },
-                snapToGround: { type: 'boolean', description: 'If true, automatically sets origin Y flush with the terrain surface at [x, z].' },
-                hoverText: { type: ['string', 'null'], description: 'Floating 3D hover text above the entire assembly.' },
-                hoverTextColor: { type: 'string' },
-                hoverTextHeight: { type: 'number' },
-                rotation: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Group Euler [rx, ry, rz] radians.' },
-                rotationDeg: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Group Euler [rx, ry, rz] degrees.' },
+                vrml: {
+                  type: 'string',
+                  description: 'VRML97 source text (header "#VRML V2.0 utf8" auto-added if omitted). Example: Transform { children [ Shape { appearance Appearance { material Material { diffuseColor 0.8 0.3 0.2 } } geometry Box { size 2 1 2 } } ] }',
+                },
+                name: { type: 'string', description: 'Display name for the created object (e.g. "Lighthouse", "Tiki Lamp").' },
+                position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'World [x, y, z]. Defaults 5m in front of the avatar on the ground.' },
+                snapToGround: { type: 'boolean', description: 'If true, snaps position Y to the terrain height at [x, z] (default true when position is omitted).' },
+                groundBase: { type: 'boolean', description: 'If true (default), shifts the compiled model bottom (min Y) to 0 so it sits flush on surfaces.' },
+                centerXZ: { type: 'boolean', description: 'If true, centers the compiled model X/Z bounds around local (0, 0).' },
+                rotation: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Euler [rx, ry, rz] in radians.' },
+                rotationDeg: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Euler [rx, ry, rz] in degrees.' },
                 scale: {
                   oneOf: [
                     { type: 'number' },
                     { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
                   ],
+                  description: 'Uniform scale number or [sx, sy, sz].',
                 },
-                spin: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Continuous group angular velocity [rx, ry, rz] rad/s.' },
-                bob: {
-                  type: 'object',
-                  properties: {
-                    amplitude: { type: 'number', minimum: 0, maximum: 20 },
-                    speed: { type: 'number', minimum: 0, maximum: 20 },
-                  },
-                },
-                items: {
-                  type: 'array',
-                  minItems: 1,
-                  items: {
-                    type: 'object',
-                    properties: primitiveItemProperties,
-                    required: ['shape'],
-                  },
-                  description: 'Array of child primitive specs positioned relative to origin.',
-                },
+                collidable: { type: 'boolean', description: 'Build solid Rapier trimesh collider (default true).' },
+                saveToInventory: { type: 'boolean', description: 'If true (default), also saves the compiled object into Inventory for future previewing and placement.' },
+                placeInWorld: { type: 'boolean', description: 'If true (default), places the object into the world immediately. Set false to craft into Inventory only.' },
+                category: { type: 'string', description: 'Inventory category when saveToInventory is true (default "Created").' },
+                description: { type: 'string', description: 'Optional description when saved to Inventory.' },
               },
-              required: ['items'],
+              required: ['vrml'],
             },
             async execute(args = {}) {
-              if (!primitives) return mcpResult({ error: 'primitives unavailable' });
-              let origin = Array.isArray(args.origin) && args.origin.length === 3
-                ? [...args.origin]
-                : defaultAheadPosition(6.0);
-              if (args.snapToGround && terrain) {
-                origin[1] = Number(sampleTerrainHeightAt(terrain, origin[0], origin[2]).toFixed(3));
+              if (!worldModels) return mcpResult({ error: 'worldModels unavailable' });
+              const label = (typeof args.name === 'string' && args.name.trim()) ? args.name.trim() : 'VRML Object';
+              const compiled = await compileVrmlToGlbDataUrl(args.vrml, {
+                name: label,
+                groundBase: args.groundBase !== false,
+                centerXZ: Boolean(args.centerXZ),
+              });
+
+              let inventoryItem = null;
+              if (args.saveToInventory !== false && inventory) {
+                const added = inventory.addItem({
+                  name: label,
+                  url: compiled.url,
+                  vrml: compiled.vrml,
+                  groundBase: compiled.groundBase,
+                  centerXZ: compiled.centerXZ,
+                  category: args.category || 'Created',
+                  collidable: args.collidable !== false,
+                  description: args.description || `VRML object (${compiled.meshCount} meshes, ${compiled.size.join('×')}m).`,
+                });
+                inventoryItem = { id: added.id, name: added.name, category: added.category };
               }
-              return mcpResult(await primitives.createBatch({ ...args, origin }));
-            },
-          },
-          {
-            name: 'object_create_group',
-            description: 'Create an empty hierarchical transform/animation group (returns "group-N") so individual object_create_primitive calls can attach via parentId and move/rotate/spin together.',
-            inputSchema: {
-              type: 'object',
-              properties: {
-                name: { type: 'string' },
-                position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'World [x, y, z] group origin. Defaults 5m ahead of player if omitted.' },
-                rotation: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-                rotationDeg: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-                scale: {
-                  oneOf: [
-                    { type: 'number' },
-                    { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-                  ],
+
+              let placed = null;
+              if (args.placeInWorld !== false) {
+                let position = Array.isArray(args.position) && args.position.length === 3
+                  ? [...args.position]
+                  : defaultAheadPosition(5.0, args.snapToGround !== false);
+                if (args.snapToGround && terrain) {
+                  position[1] = Number(sampleTerrainHeightAt(terrain, position[0], position[2]).toFixed(3));
+                }
+                const rec = await worldModels.importModel({
+                  url: compiled.url,
+                  vrml: compiled.vrml,
+                  groundBase: compiled.groundBase,
+                  centerXZ: compiled.centerXZ,
+                  name: label,
+                  position,
+                  rotation: args.rotation ?? null,
+                  rotationDeg: args.rotationDeg ?? null,
+                  scale: args.scale ?? [1, 1, 1],
+                  collidable: args.collidable !== false,
+                });
+                placed = worldModels.serialize(rec);
+              }
+
+              return mcpResult({
+                placed,
+                inventoryItem,
+                stats: {
+                  meshCount: compiled.meshCount,
+                  triangleCount: compiled.triangleCount,
+                  size: compiled.size,
+                  glbBytes: compiled.byteLength,
                 },
-                spin: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-                bob: {
-                  type: 'object',
-                  properties: {
-                    amplitude: { type: 'number', minimum: 0, maximum: 20 },
-                    speed: { type: 'number', minimum: 0, maximum: 20 },
-                  },
-                },
-              },
-            },
-            async execute(args = {}) {
-              if (!primitives) return mcpResult({ error: 'primitives unavailable' });
-              const position = Array.isArray(args.position) && args.position.length === 3
-                ? args.position
-                : defaultAheadPosition(5.0);
-              const rec = primitives.createGroup({ ...args, position });
-              return mcpResult(primitives.serializeGroup(rec));
-            },
-          },
-          {
-            name: 'object_create_block',
-            description: 'Create a solid physics-collided block at world [x, y, z] (on terrain or floating in outer space!) with optional scale, rotation, PBR color/roughness/metalness/alpha, texture URL, or script.',
-            inputSchema: {
-              type: 'object',
-              properties: {
-                position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'World [x, y, z] center/base position. Defaults 3m in front of player if omitted.' },
-                scale: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-                rotation: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Euler [rx, ry, rz] radians.' },
-                color: { type: 'string', description: 'Hex color string e.g. "#d8e4ec".' },
-                roughness: { type: 'number', minimum: 0, maximum: 1 },
-                metalness: { type: 'number', minimum: 0, maximum: 1 },
-                alpha: { type: 'number', minimum: 0, maximum: 1 },
-                textureUrl: { type: 'string' },
-                script: { type: 'string', description: 'Optional JS script string attached to the block.' },
-              },
-            },
-            async execute(args = {}) {
-              if (!blocks) return mcpResult({ error: 'blocks unavailable' });
-              let pt;
-              if (Array.isArray(args.position) && args.position.length === 3) {
-                pt = new THREE.Vector3(args.position[0], args.position[1], args.position[2]);
-              } else {
-                const p = avatar?.group?.position ?? new THREE.Vector3();
-                const yaw = player?.yaw ?? 0;
-                pt = new THREE.Vector3(p.x + Math.cos(yaw) * 3.0, p.y, p.z - Math.sin(yaw) * 3.0);
-              }
-              const block = blocks.addAt(pt);
-              if (Array.isArray(args.scale) && args.scale.length === 3) {
-                // blocks.root is rotated -90° around X (local Z = world Y up): map world [sx, sy, sz] -> local (sx, sz, sy)
-                block.mesh.scale.set(args.scale[0], args.scale[2], args.scale[1]);
-              }
-              if (Array.isArray(args.rotation) && args.rotation.length === 3) {
-                block.mesh.rotation.set(args.rotation[0], args.rotation[1], args.rotation[2]);
-              }
-              blocks.syncPhysics(block);
-              await applyBlockStyle(block, args);
-              return mcpResult(serializeBlock(block));
+              });
             },
           },
           {
             name: 'object_update',
-            description: 'Transform (move/rotate/scale), style PBR/emissive/glass materials, toggle visibility/collision/spin/bob, clone, delete, or clear placed primitives, groups, blocks, and imported GLB world objects.',
+            description: 'Transform (move/rotate/scale), toggle visibility/collision, clone, delete (single `id`, batch `ids`, or substring `nameMatch`), or clear all placed world objects (including Science Platform, Beach Palms, VRML objects, and imported GLBs).',
             inputSchema: {
               type: 'object',
               properties: {
-                id: { type: 'string', description: 'Object ID from object_list (e.g. "prim-1", "group-1", "block-1", or "glb-1").' },
+                id: { type: 'string', description: 'Object ID or exact name from object_list (e.g. "glb-1" or "Science Platform").' },
+                ids: { type: 'array', items: { type: 'string' }, description: 'Optional list of object IDs/names to batch update or delete in one call.' },
+                nameMatch: { type: 'string', description: 'Optional case-insensitive name substring (e.g. "Beach Palm") to batch delete/update all matching objects.' },
                 action: { type: 'string', enum: ['update', 'clone', 'delete', 'clear_all'] },
                 name: { type: 'string' },
                 position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
@@ -2740,55 +2551,8 @@ export async function installGlobalSpaceWebMCP({
                 },
                 rotation: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
                 rotationDeg: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-                faceIndex: { type: 'integer', minimum: 0, maximum: 5 },
-                color: { type: 'string' },
-                roughness: { type: 'number', minimum: 0, maximum: 1 },
-                metalness: { type: 'number', minimum: 0, maximum: 1 },
-                emissive: { type: 'string' },
-                emissiveIntensity: { type: 'number', minimum: 0, maximum: 8 },
-                opacity: { type: 'number', minimum: 0, maximum: 1 },
-                alpha: { type: 'number', minimum: 0, maximum: 1 },
-                wireframe: { type: 'boolean' },
-                doubleSide: { type: 'boolean' },
                 visible: { type: 'boolean' },
                 collidable: { type: 'boolean' },
-                light: {
-                  oneOf: [
-                    { type: 'null' },
-                    {
-                      type: 'object',
-                      properties: {
-                        color: { type: 'string' },
-                        intensity: { type: 'number', minimum: 0, maximum: 60 },
-                        distance: { type: 'number', minimum: 0.5, maximum: 160 },
-                        decay: { type: 'number', minimum: 0, maximum: 4 },
-                      },
-                    },
-                  ],
-                },
-                hoverText: { type: ['string', 'null'] },
-                hoverTextColor: { type: 'string' },
-                hoverTextHeight: { type: 'number' },
-                spin: {
-                  oneOf: [
-                    { type: 'null' },
-                    { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
-                  ],
-                },
-                bob: {
-                  oneOf: [
-                    { type: 'null' },
-                    {
-                      type: 'object',
-                      properties: {
-                        amplitude: { type: 'number', minimum: 0, maximum: 20 },
-                        speed: { type: 'number', minimum: 0, maximum: 20 },
-                      },
-                    },
-                  ],
-                },
-                textureUrl: { type: ['string', 'null'] },
-                script: { type: 'string' },
               },
             },
             async execute(args = {}) {
@@ -2796,67 +2560,80 @@ export async function installGlobalSpaceWebMCP({
               if (action === 'clear_all') {
                 blocks?.clear?.();
                 primitives?.clear?.();
-                for (const m of importedModels) {
-                  m.object.removeFromParent();
-                  if (m.body && player?.world) player.world.removeRigidBody(m.body);
-                }
-                importedModels.length = 0;
+                worldModels?.clear?.();
                 return mcpResult(listObjects());
               }
-              if (primitives && typeof args.id === 'string' && (args.id.startsWith('prim-') || args.id.startsWith('group-'))) {
-                const res = await primitives.updateObject(args.id, args);
-                if (res) return mcpResult(res);
-              }
-              const block = blocks?.blocks?.find((b) => ensureBlockId(b) === args.id);
-              if (block) {
-                if (action === 'delete') {
-                  blocks.remove(block);
-                  return mcpResult({ deleted: args.id, ...listObjects() });
+
+              const applySingle = async (targetId, singleArgs) => {
+                if (primitives && typeof targetId === 'string' && (targetId.startsWith('prim-') || targetId.startsWith('group-'))) {
+                  const res = await primitives.updateObject(targetId, { ...singleArgs, id: targetId });
+                  if (res) return res;
                 }
-                if (action === 'clone') {
-                  const copy = blocks.cloneBlock(block);
-                  if (Array.isArray(args.position) && args.position.length === 3) {
-                    const lp = blocks.worldToLocalPoint(new THREE.Vector3(...args.position));
-                    copy.mesh.position.copy(lp);
-                    blocks.syncPhysics(copy);
+                const block = blocks?.blocks?.find((b) => ensureBlockId(b) === targetId);
+                if (block) {
+                  if (action === 'delete') {
+                    blocks.remove(block);
+                    return { deleted: targetId };
                   }
-                  return mcpResult(serializeBlock(copy));
+                  if (Array.isArray(singleArgs.position) && singleArgs.position.length === 3) {
+                    const lp = blocks.worldToLocalPoint(new THREE.Vector3(...singleArgs.position));
+                    block.mesh.position.copy(lp);
+                  }
+                  if (Array.isArray(singleArgs.scale) && singleArgs.scale.length === 3) {
+                    block.mesh.scale.set(singleArgs.scale[0], singleArgs.scale[2], singleArgs.scale[1]);
+                  } else if (typeof singleArgs.scale === 'number') {
+                    block.mesh.scale.setScalar(singleArgs.scale);
+                  }
+                  if (Array.isArray(singleArgs.rotation) && singleArgs.rotation.length === 3) {
+                    block.mesh.rotation.set(...singleArgs.rotation);
+                  }
+                  blocks.syncPhysics(block);
+                  return serializeBlock(block);
                 }
-                if (Array.isArray(args.position) && args.position.length === 3) {
-                  const lp = blocks.worldToLocalPoint(new THREE.Vector3(...args.position));
-                  block.mesh.position.copy(lp);
+                const modelRec = worldModels?.get?.(targetId);
+                if (modelRec) {
+                  if (action === 'clone') {
+                    return await worldModels.cloneModel(modelRec.id, singleArgs);
+                  }
+                  return worldModels.updateModel(modelRec.id, { ...singleArgs, id: modelRec.id });
                 }
-                if (Array.isArray(args.scale) && args.scale.length === 3) {
-                  block.mesh.scale.set(args.scale[0], args.scale[2], args.scale[1]);
-                } else if (typeof args.scale === 'number') {
-                  block.mesh.scale.setScalar(args.scale);
+                return null;
+              };
+
+              // Batch mode via `ids` array or case-insensitive `nameMatch` substring
+              if ((Array.isArray(args.ids) && args.ids.length > 0) || (typeof args.nameMatch === 'string' && args.nameMatch.trim())) {
+                const targetIds = new Set(Array.isArray(args.ids) ? args.ids : []);
+                if (typeof args.nameMatch === 'string' && args.nameMatch.trim()) {
+                  const needle = args.nameMatch.trim().toLowerCase();
+                  const cur = listObjects();
+                  for (const m of cur.models ?? []) {
+                    if ((m.name || '').toLowerCase().includes(needle) || m.id.toLowerCase() === needle) targetIds.add(m.id);
+                  }
+                  for (const g of cur.groups ?? []) {
+                    if ((g.name || '').toLowerCase().includes(needle) || g.id.toLowerCase() === needle) targetIds.add(g.id);
+                  }
+                  for (const p of cur.primitives ?? []) {
+                    if ((p.name || '').toLowerCase().includes(needle) || p.id.toLowerCase() === needle) targetIds.add(p.id);
+                  }
                 }
-                if (Array.isArray(args.rotation) && args.rotation.length === 3) {
-                  block.mesh.rotation.set(...args.rotation);
+                const results = [];
+                for (const tid of targetIds) {
+                  const r = await applySingle(tid, args);
+                  if (r) results.push(r);
                 }
-                blocks.syncPhysics(block);
-                await applyBlockStyle(block, args);
-                return mcpResult(serializeBlock(block));
+                return mcpResult({
+                  action,
+                  matchedCount: results.length,
+                  results,
+                  remainingCounts: {
+                    models: worldModels?.items?.length ?? 0,
+                  },
+                });
               }
-              const mIdx = importedModels.findIndex((m) => m.id === args.id);
-              if (mIdx >= 0) {
-                const m = importedModels[mIdx];
-                if (action === 'delete') {
-                  m.object.removeFromParent();
-                  if (m.body && player?.world) player.world.removeRigidBody(m.body);
-                  importedModels.splice(mIdx, 1);
-                  return mcpResult({ deleted: args.id, ...listObjects() });
-                }
-                if (Array.isArray(args.position) && args.position.length === 3) m.object.position.set(...args.position);
-                if (Array.isArray(args.scale) && args.scale.length === 3) m.object.scale.set(...args.scale);
-                else if (typeof args.scale === 'number') m.object.scale.setScalar(args.scale);
-                if (Array.isArray(args.rotation) && args.rotation.length === 3) m.object.rotation.set(...args.rotation);
-                if (m.body && player?.world) {
-                  player.world.removeRigidBody(m.body);
-                  const rebuilt = buildStaticTrimesh(m.object, player.world);
-                  m.body = rebuilt.body; m.collider = rebuilt.collider;
-                }
-                return mcpResult(serializeModel(m));
+
+              const res = await applySingle(args.id, args);
+              if (res) {
+                return mcpResult(action === 'delete' ? { ...res, ...listObjects() } : res);
               }
               return mcpResult({ error: `Object not found: ${args.id}` });
             },
@@ -2877,36 +2654,144 @@ export async function installGlobalSpaceWebMCP({
               required: ['url'],
             },
             async execute(args = {}) {
-              if (!scene) return mcpResult({ error: 'scene unavailable' });
-              const gltf = await _gltfLoader.loadAsync(args.url);
-              const obj = gltf.scene;
-              const id = `glb-${nextModelId++}`;
-              const label = args.name ?? args.url.split('/').pop().replace(/\.[^.]+$/, '');
-              obj.name = label;
-              if (Array.isArray(args.position) && args.position.length === 3) {
-                obj.position.set(...args.position);
-              } else {
-                const p = avatar?.group?.position ?? new THREE.Vector3();
-                const yaw = player?.yaw ?? 0;
-                obj.position.set(p.x + Math.cos(yaw) * 4.0, p.y, p.z - Math.sin(yaw) * 4.0);
-              }
-              if (Array.isArray(args.scale) && args.scale.length === 3) obj.scale.set(...args.scale);
-              if (Array.isArray(args.rotation) && args.rotation.length === 3) obj.rotation.set(...args.rotation);
-              scene.add(obj);
-              bindPBREnvironment?.(obj);
-              let body = null, collider = null;
-              if (args.collidable !== false && player?.world) {
-                const res = buildStaticTrimesh(obj, player.world);
-                body = res.body; collider = res.collider;
-              }
-              const rec = { id, name: label, url: args.url, object: obj, body, collider };
-              importedModels.push(rec);
-              return mcpResult(serializeModel(rec));
+              if (!worldModels) return mcpResult({ error: 'worldModels unavailable' });
+              const position = Array.isArray(args.position) && args.position.length === 3
+                ? args.position
+                : defaultAheadPosition(5.0);
+              const rec = await worldModels.importModel({ ...args, position });
+              return mcpResult(worldModels.serialize(rec));
             },
           },
         ],
       });
     })(),
+
+    // --- Headless Inventory Catalog & World Placement Entity ---
+    mcp.registerEntity('inventory', {
+      type: 'inventory',
+      description: 'WebMCP-served reusable world-object inventory (Science Platform, Tall Beach Palm, Leaning Beach Palm, plus custom GLB models) with on-demand centered 3D orbitable item preview dialog and world placement.',
+      getState: () => ({
+        items: inventory?.listItems?.() ?? [],
+        preview: inventory?.previewState ?? { open: false, item: null },
+      }),
+      tools: [
+        {
+          name: 'inventory_list',
+          description: 'List all reusable objects in the inventory (including Science Platform, Tall Beach Palm, and Leaning Beach Palm) that can be previewed or placed into the world.',
+          inputSchema: { type: 'object', properties: {} },
+          async execute() {
+            return mcpResult({ items: inventory?.listItems?.() ?? [] });
+          },
+        },
+        {
+          name: 'inventory_preview',
+          description: 'Open an interactive centered 3D overlay dialog to preview and orbit any inventory item (e.g. "science_platform", "palm_tall", "palm_leaning"), or close the preview dialog.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              item: { type: 'string', description: 'Inventory item ID or name to preview (e.g. "science_platform", "palm_tall", "palm_leaning"). Omit when closing.' },
+              close: { type: 'boolean', description: 'If true, closes the 3D preview overlay dialog.' },
+            },
+          },
+          async execute(args = {}) {
+            if (!inventory) return mcpResult({ error: 'inventory unavailable' });
+            if (args.close || !args.item) {
+              return mcpResult(inventory.closePreview());
+            }
+            const state = await inventory.previewItem(args.item);
+            return mcpResult(state);
+          },
+        },
+        {
+          name: 'inventory_place',
+          description: 'Place an object from the inventory (by item id or name, e.g. "science_platform", "palm_tall", "palm_leaning", "Science Platform", "Tall Beach Palm") into the world at [x, y, z] or in front of the avatar.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              item: { type: 'string', description: 'Inventory item ID or name (e.g. "science_platform", "palm_tall", "palm_leaning").' },
+              name: { type: 'string', description: 'Optional custom display name for the placed world object.' },
+              position: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Optional world [x, y, z]. Defaults in front of the avatar on the ground.' },
+              snapToGround: { type: 'boolean', description: 'If true, snaps Y to the terrain height at [x, z].' },
+              rotation: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Euler [rx, ry, rz] in radians.' },
+              rotationDeg: { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: 'Euler [rx, ry, rz] in degrees.' },
+              scale: {
+                oneOf: [
+                  { type: 'number' },
+                  { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 },
+                ],
+              },
+              collidable: { type: 'boolean', description: 'Override default collision setting.' },
+            },
+            required: ['item'],
+          },
+          async execute(args = {}) {
+            if (!inventory) return mcpResult({ error: 'inventory unavailable' });
+            const placed = await inventory.placeItem(args.item, args);
+            return mcpResult(placed);
+          },
+        },
+        {
+          name: 'inventory_add',
+          description: 'Add a reusable 3D object to the inventory catalog from either plain-text VRML97 source (`vrml`) or a GLB/glTF `url`, so it can be previewed and placed repeatedly into the world.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Display name in inventory.' },
+              vrml: { type: 'string', description: 'Plain-text VRML97 (#VRML V2.0 utf8) definition to compile into a PBR GLB.' },
+              url: { type: 'string', description: 'URL to .glb or .gltf model (alternative to `vrml`).' },
+              groundBase: { type: 'boolean', description: 'When using `vrml`, shifts bottom (min Y) to 0 (default true).' },
+              centerXZ: { type: 'boolean', description: 'When using `vrml`, centers X/Z bounds at 0.' },
+              category: { type: 'string', description: 'Category tag (e.g. "Architecture", "Nature", "Created").' },
+              collidable: { type: 'boolean' },
+              defaultScale: { type: 'number', minimum: 0.05, maximum: 50 },
+              description: { type: 'string' },
+            },
+            required: ['name'],
+          },
+          async execute(args = {}) {
+            if (!inventory) return mcpResult({ error: 'inventory unavailable' });
+            let url = args.url;
+            let vrml = null;
+            let groundBase = args.groundBase !== false;
+            let centerXZ = Boolean(args.centerXZ);
+            let stats = null;
+            if (typeof args.vrml === 'string' && args.vrml.trim()) {
+              const compiled = await compileVrmlToGlbDataUrl(args.vrml, {
+                name: args.name,
+                groundBase,
+                centerXZ,
+              });
+              url = compiled.url;
+              vrml = compiled.vrml;
+              stats = { meshCount: compiled.meshCount, triangleCount: compiled.triangleCount, size: compiled.size, glbBytes: compiled.byteLength };
+            }
+            if (!url) throw new Error('inventory_add requires either `vrml` or `url`');
+            const added = inventory.addItem({ ...args, url, vrml, groundBase, centerXZ });
+            return mcpResult({
+              added: { id: added.id, name: added.name, category: added.category, collidable: added.collidable },
+              stats,
+              items: inventory.listItems(),
+            });
+          },
+        },
+        {
+          name: 'inventory_remove',
+          description: 'Remove an item from the inventory catalog by ID or name.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              item: { type: 'string', description: 'Inventory item ID or name to remove.' },
+            },
+            required: ['item'],
+          },
+          async execute(args = {}) {
+            if (!inventory) return mcpResult({ error: 'inventory unavailable' });
+            const removed = inventory.removeItem(args.item);
+            return mcpResult({ removed, items: inventory.listItems() });
+          },
+        },
+      ],
+    }),
 
     // --- Avatar Animation & Bone Posing Entity ---
     mcp.registerEntity('animation', {

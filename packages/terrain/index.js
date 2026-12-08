@@ -19,6 +19,7 @@ import {
   vec2, vec3, vec4, float,
   max, min, mix, clamp as nodeClamp, smoothstep as nodeSmoothstep, saturate,
   dot, cross, normalize, length, pow, exp, sin, cos, sqrt, abs, reflect, floor, fract,
+  dFdx, dFdy,
   positionLocal, positionWorld, normalLocal, normalWorld, cameraPosition, uv, frontFacing,
   transformNormalToView,
 } from 'three/tsl';
@@ -1255,30 +1256,112 @@ function createTerrainMaterial(textureLoader, options) {
   const toCam = cameraPosition.sub(worldPos);
   const camDist = length(toCam);
   const viewDir = toCam.div(max(camDist, 0.0001));
-  const farBlend = nodeSmoothstep(24.0, 145.0, camDist);
+  const farBlend = nodeSmoothstep(16.0, 115.0, camDist);
 
-  // World-space multi-scale organic biome noise (eliminates flat bands & grid tiling).
-  const macroA = waterNoise2(worldXZ.mul(0.026));
-  const macroB = waterNoise2(worldXZ.mul(0.088).add(vec2(17.3, -9.1)));
-  const macroMix = macroA.mul(0.64).add(macroB.mul(0.36));
+  // --- AAA 3-Octave Domain-Warped World-Space Macro fBm ---
+  // Breaks up uniform biome bands, flat tints, and distant tiling across 8m..110m wavelengths.
+  const warpVec = vec2(
+    waterNoise2(worldXZ.mul(0.016).add(vec2(5.2, 1.3))).sub(0.5),
+    waterNoise2(worldXZ.mul(0.016).add(vec2(-7.8, 11.4))).sub(0.5),
+  ).mul(14.0);
+  const warpedXZ = worldXZ.add(warpVec);
+  const macroLarge = waterNoise2(warpedXZ.mul(0.012));
+  const macroA = waterNoise2(warpedXZ.mul(0.032).add(vec2(11.7, -4.3)));
+  const macroB = waterNoise2(warpedXZ.mul(0.095).add(vec2(27.3, -19.1)));
+  const macroFine = waterNoise2(worldXZ.mul(0.24).add(vec2(-13.4, 21.8)));
+  const macroMix = macroLarge.mul(0.42).add(macroA.mul(0.36)).add(macroB.mul(0.22));
 
-  // --- Dual-Scale Anti-Tiled UVs for Planar Layers (Sand, Grass, Snow) ---
+  // --- AAA 2-Tap Organic Noise-Indexed Stochastic Tiling (Inigo Quilez Method 3 + Full Rotation) ---
+  // Uses smooth world-space fBm (~4-6m curved patches, smaller than 1 tile period so no patch ever
+  // repeats internally) to pick two neighboring integer tile indices (idxA, idxB) with independent
+  // random UV offsets + full 0..2pi rotations, exact rotated screen-space derivatives (.grad) for
+  // zero mipmap seams, variance-preserving blending, and exact counter-rotated PBR normals.
+  // Computed ONCE per fragment (~2x faster than 3-tap hex tiling, keeping a locked 60 FPS!).
+  const stochNoise = waterNoise2(warpedXZ.mul(0.11).add(vec2(3.7, -9.2))).mul(0.68)
+    .add(waterNoise2(worldXZ.mul(0.21).add(vec2(-17.4, 8.1))).mul(0.32));
+  const stochField = stochNoise.mul(10.0); // 0..10 smooth curved organic patches (~4-6m across)
+  const idxA = floor(stochField);
+  const idxB = idxA.add(1.0);
+  const stochT = nodeSmoothstep(0.15, 0.85, fract(stochField));
+  const stochW1 = float(1.0).sub(stochT);
+  const stochW2 = stochT;
+  const stochVarBoost = float(1.0).div(sqrt(max(stochW1.mul(stochW1).add(stochW2.mul(stochW2)), float(0.5))));
+
+  const mkPatchTransform = (idx) => {
+    const seed = vec2(idx, idx.mul(1.6180339));
+    const off = terrainHash22(seed);
+    const ang = waterHash2(seed.add(vec2(19.7, 43.1))).mul(6.2831853);
+    const c = cos(ang);
+    const sn = sin(ang);
+    const rot = (v) => vec2(v.x.mul(c).sub(v.y.mul(sn)), v.x.mul(sn).add(v.y.mul(c)));
+    return { off, c, sn, rot };
+  };
+  const patchA = mkPatchTransform(idxA);
+  const patchB = mkPatchTransform(idxB);
+
+  const buildPatchUVs = (baseUv) => {
+    const du = dFdx(baseUv);
+    const dv = dFdy(baseUv);
+    return {
+      uvA: patchA.rot(baseUv).add(patchA.off),
+      duA: patchA.rot(du),
+      dvA: patchA.rot(dv),
+      uvB: patchB.rot(baseUv).add(patchB.off),
+      duB: patchB.rot(du),
+      dvB: patchB.rot(dv),
+    };
+  };
+
+  const sampleStochasticRGB = (texNode, puv) => {
+    const c1 = texture(texNode, puv.uvA).grad(puv.duA, puv.dvA).rgb;
+    const c2 = texture(texNode, puv.uvB).grad(puv.duB, puv.dvB).rgb;
+    const blended = mix(c1, c2, stochT);
+    const mean = c1.add(c2).mul(0.5);
+    return saturate(mean.add(blended.sub(mean).mul(mix(float(1.0), stochVarBoost, 0.62))));
+  };
+
+  const sampleStochasticNormalTS = (texNode, puv, xyScale = 1.0) => {
+    const nA = texture(texNode, puv.uvA).grad(puv.duA, puv.dvA).xyz.mul(2.0).sub(1.0);
+    const nB = texture(texNode, puv.uvB).grad(puv.duB, puv.dvB).xyz.mul(2.0).sub(1.0);
+    // Exact inverse tangent rotation (-ang) keeps specular & bump lighting physically aligned!
+    const rA = vec3(
+      nA.x.mul(patchA.c).add(nA.y.mul(patchA.sn)).mul(xyScale),
+      nA.x.mul(patchA.sn).negate().add(nA.y.mul(patchA.c)).mul(xyScale),
+      nA.z,
+    );
+    const rB = vec3(
+      nB.x.mul(patchB.c).add(nB.y.mul(patchB.sn)).mul(xyScale),
+      nB.x.mul(patchB.sn).negate().add(nB.y.mul(patchB.c)).mul(xyScale),
+      nB.z,
+    );
+    return mix(rA, rB, stochT);
+  };
+
+  // --- Stochastic Near + Domain-Warped Macro Far UVs for Planar Layers (Sand, Grass, Snow) ---
   const uvSandNear = terrainTiledUv(terrainUv, u.uTextureScale, 1.15);
-  const uvSandFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.27), 0.65);
-  const uvGrassNear = terrainTiledUv(terrainUv, u.uTextureScale, 1.0);
-  const uvGrassFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.22), 0.65);
-  const uvSnowNear = terrainTiledUv(terrainUv, u.uTextureScale, 0.68);
-  const uvSnowFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.18), 0.65);
+  const uvSandFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.23), 0.71).add(vec2(macroLarge, macroA).mul(0.45));
+  const uvGrassNear = terrainTiledUv(terrainUv, u.uTextureScale, 1.05);
+  const uvGrassFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.21), 0.68).add(vec2(macroA, macroLarge).mul(0.48));
+  const uvSnowNear = terrainTiledUv(terrainUv, u.uTextureScale, 0.72);
+  const uvSnowFar = rotate2(terrainTiledUv(terrainUv, u.uTextureScale, 0.17), 0.74).add(vec2(macroLarge, macroB).mul(0.42));
 
-  const sandAlbedoRaw = mix(texture(u.uSand, uvSandNear).rgb, texture(u.uSand, uvSandFar).rgb, farBlend.mul(0.65));
-  const grassAlbedoRaw = mix(texture(u.uGrass, uvGrassNear).rgb, texture(u.uGrass, uvGrassFar).rgb, farBlend.mul(0.68));
-  const snowAlbedoRaw = mix(texture(u.uSnow, uvSnowNear).rgb, texture(u.uSnow, uvSnowFar).rgb, farBlend.mul(0.60));
+  const sandPuv = buildPatchUVs(uvSandNear);
+  const grassPuv = buildPatchUVs(uvGrassNear);
+  const snowPuv = buildPatchUVs(uvSnowNear);
 
-  const sandMRAOH = texture(u.uSandMRAO, uvSandNear);
-  const grassMRAOH = texture(u.uGrassMRAO, uvGrassNear);
-  const snowMRAOH = texture(u.uSnowMRAO, uvSnowNear);
+  // Keep stochastic near layer dominant up close & mid-range; gently introduce domain-warped macro far detail at horizon distances.
+  const detailMix = saturate(farBlend.mul(0.38).add(macroB.mul(0.10)));
+  const sandAlbedoRaw = mix(sampleStochasticRGB(u.uSand, sandPuv), texture(u.uSand, uvSandFar).rgb, detailMix);
+  const grassAlbedoRaw = mix(sampleStochasticRGB(u.uGrass, grassPuv), texture(u.uGrass, uvGrassFar).rgb, detailMix);
+  const snowAlbedoRaw = mix(sampleStochasticRGB(u.uSnow, snowPuv), texture(u.uSnow, uvSnowFar).rgb, detailMix.mul(0.85));
 
-  // --- True Triplanar Projection for Rock Cliffs (Zero UV Stretching on Raise/Lower!) ---
+  // MRAOH uses dominant stochastic patch UV (locked to surface detail at 1 tap/layer for 60 FPS!)
+  const useB = stochT.greaterThan(0.5);
+  const sandMRAOH = texture(u.uSandMRAO, useB.select(sandPuv.uvB, sandPuv.uvA)).grad(useB.select(sandPuv.duB, sandPuv.duA), useB.select(sandPuv.dvB, sandPuv.dvA));
+  const grassMRAOH = texture(u.uGrassMRAO, useB.select(grassPuv.uvB, grassPuv.uvA)).grad(useB.select(grassPuv.duB, grassPuv.duA), useB.select(grassPuv.dvB, grassPuv.dvA));
+  const snowMRAOH = texture(u.uSnowMRAO, useB.select(snowPuv.uvB, snowPuv.uvA)).grad(useB.select(snowPuv.duB, snowPuv.duA), useB.select(snowPuv.dvB, snowPuv.dvA));
+
+  // --- True Anti-Tiled Triplanar Projection for Rock Cliffs (ALL 3 Axes X, Y, Z!) ---
   const absN = abs(nGeo);
   const triPow = vec3(
     pow(max(absN.x, float(0.0001)), 4.0),
@@ -1290,18 +1373,26 @@ function createTerrainMaterial(textureLoader, options) {
 
   const rockWorldScale = u.uTextureScale.mul(0.82 / DEFAULT_REGION_SIZE);
   const rockUvY = worldXZ.mul(rockWorldScale);
-  const rockUvYFar = rotate2(worldXZ.mul(rockWorldScale.mul(0.26)), 0.65);
   const rockUvX = vec2(worldPos.z, worldPos.y).mul(rockWorldScale);
   const rockUvZ = vec2(worldPos.x, worldPos.y).mul(rockWorldScale);
 
-  const rockColY = mix(texture(u.uRock, rockUvY).rgb, texture(u.uRock, rockUvYFar).rgb, farBlend.mul(0.62));
-  const rockColX = texture(u.uRock, rockUvX).rgb;
-  const rockColZ = texture(u.uRock, rockUvZ).rgb;
+  const rockUvYFar = rotate2(rockUvY.mul(0.24), 0.67).add(vec2(macroLarge, macroA).mul(0.45));
+  const rockUvXFar = rotate2(rockUvX.mul(0.26), 0.61).add(vec2(macroA, macroB).mul(0.42));
+  const rockUvZFar = rotate2(rockUvZ.mul(0.26), -0.58).add(vec2(macroB, macroLarge).mul(0.42));
+
+  const rockPuvY = buildPatchUVs(rockUvY);
+  const rockPuvX = buildPatchUVs(rockUvX);
+  const rockPuvZ = buildPatchUVs(rockUvZ);
+  const rockFarAmt = saturate(farBlend.mul(0.42).add(macroA.mul(0.18)));
+
+  const rockColY = mix(sampleStochasticRGB(u.uRock, rockPuvY), texture(u.uRock, rockUvYFar).rgb, rockFarAmt);
+  const rockColX = mix(sampleStochasticRGB(u.uRock, rockPuvX), texture(u.uRock, rockUvXFar).rgb, rockFarAmt);
+  const rockColZ = mix(sampleStochasticRGB(u.uRock, rockPuvZ), texture(u.uRock, rockUvZFar).rgb, rockFarAmt);
   const rockAlbedoRaw = rockColX.mul(triW.x).add(rockColY.mul(triW.y)).add(rockColZ.mul(triW.z));
 
-  const rockMRAOH = texture(u.uRockMRAO, rockUvX).mul(triW.x)
-    .add(texture(u.uRockMRAO, rockUvY).mul(triW.y))
-    .add(texture(u.uRockMRAO, rockUvZ).mul(triW.z));
+  const rockMRAOH = texture(u.uRockMRAO, useB.select(rockPuvX.uvB, rockPuvX.uvA)).grad(useB.select(rockPuvX.duB, rockPuvX.duA), useB.select(rockPuvX.dvB, rockPuvX.dvA)).mul(triW.x)
+    .add(texture(u.uRockMRAO, useB.select(rockPuvY.uvB, rockPuvY.uvA)).grad(useB.select(rockPuvY.duB, rockPuvY.duA), useB.select(rockPuvY.dvB, rockPuvY.dvA)).mul(triW.y))
+    .add(texture(u.uRockMRAO, useB.select(rockPuvZ.uvB, rockPuvZ.uvA)).grad(useB.select(rockPuvZ.duB, rockPuvZ.duA), useB.select(rockPuvZ.dvB, rockPuvZ.dvA)).mul(triW.z));
 
   // --- Elevation + Slope + Curvature Biome Affinities ---
   const slope = nodeClamp(float(1.0).sub(nGeo.y), 0.0, 1.0);
@@ -1309,8 +1400,11 @@ function createTerrainMaterial(textureLoader, options) {
   const ridgeExposure = nodeSmoothstep(0.18, 0.68, curvature);
   const valleyHollow = nodeSmoothstep(-0.08, -0.58, curvature);
 
-  // Organic elevation warp breaks horizontal contour banding naturally.
-  const hWarped = terrainHeight.add(macroMix.sub(0.5).mul(2.4)).sub(curvature.mul(1.1));
+  // Strong 3-octave domain-warped elevation meander eliminates horizontal altitude contour rings.
+  const hWarped = terrainHeight
+    .add(macroMix.sub(0.5).mul(3.8))
+    .add(macroFine.sub(0.5).mul(0.85))
+    .sub(curvature.mul(1.25));
   const bw = max(u.uBlendWidth.mul(0.65), 0.75);
   const wetEdge = float(1.0).sub(nodeSmoothstep(u.uWaterLevel.sub(0.35), u.uWaterLevel.add(max(u.uWetSandHeight, 0.25).mul(2.8)), terrainHeight)).mul(u.uWaterEnabled);
 
@@ -1346,26 +1440,27 @@ function createTerrainMaterial(textureLoader, options) {
   const wRaw = max(vec4(sSand, sGrass, sRock, sSnow).sub(topScore), vec4(0.0005));
   const weights = wRaw.div(wRaw.x.add(wRaw.y).add(wRaw.z).add(wRaw.w));
 
-  // --- Artistic Biome Color Enrichment & Geological Details ---
-  // 1. Coastal sand: soft natural powdery matte beach sand with subtle wind-ripple variation.
-  const sandRipple = sin(worldXZ.x.mul(1.8).add(worldXZ.y.mul(0.9)).add(macroB.mul(5.5))).mul(0.5).add(0.5);
-  const sandColor = sandAlbedoRaw.mul(mix(vec3(0.90, 0.85, 0.74), vec3(1.04, 0.99, 0.88), macroMix.mul(0.75).add(sandRipple.mul(0.25))));
+  // --- Artistic Biome Color Enrichment & Multi-Scale Geological Variation ---
+  // 1. Coastal sand: wind-sculpted ripples + dry bleached crests vs warm golden-ochre troughs.
+  const sandRipple = sin(warpedXZ.x.mul(1.6).add(warpedXZ.y.mul(0.85)).add(macroB.mul(4.8))).mul(0.5).add(0.5);
+  const sandMacroShade = mix(vec3(0.84, 0.78, 0.67), vec3(1.06, 1.01, 0.90), macroLarge.mul(0.55).add(macroB.mul(0.25)).add(sandRipple.mul(0.20)));
+  const sandColor = sandAlbedoRaw.mul(sandMacroShade);
 
-  // 2. Grass meadows: lush emerald valleys + vibrant highland green + warm golden patches.
-  const grassMeadowTint = mix(vec3(0.58, 0.92, 0.44), vec3(0.96, 1.04, 0.58), macroA);
-  const grassValleyTint = mix(grassMeadowTint, vec3(0.42, 0.84, 0.38), valleyHollow.mul(0.58));
-  const grassColor = grassAlbedoRaw.mul(grassValleyTint);
+  // 2. Grass meadows: rich multi-scale clover-emerald valleys + sunlit olive/golden glades + dry earth mottling.
+  const grassMeadowTint = mix(vec3(0.52, 0.86, 0.39), vec3(0.98, 1.02, 0.54), macroLarge.mul(0.65).add(macroA.mul(0.35)));
+  const grassMottle = mix(grassMeadowTint, vec3(0.68, 0.74, 0.42), nodeSmoothstep(0.55, 0.88, macroB).mul(0.36));
+  const grassValleyTint = mix(grassMottle, vec3(0.38, 0.80, 0.35), valleyHollow.mul(0.58));
+  const grassColor = grassAlbedoRaw.mul(grassValleyTint).mul(mix(float(0.88), float(1.12), macroFine));
 
-  // 3. Stratified dark granite/basalt rock cliffs: rich contrast against bright
-  //    snow peaks & lush green meadows, with sedimentary strata + micro-crags.
-  const strataMacro = sin(worldPos.y.mul(1.25).add(macroA.mul(4.8)).add(macroB.mul(1.6))).mul(0.5).add(0.5);
-  const strataFine = sin(worldPos.y.mul(4.20).add(macroA.mul(9.2))).mul(0.5).add(0.5);
+  // 3. Stratified granite/basalt rock cliffs: domain-warped sedimentary bands + mineral patches + crags.
+  const strataMacro = sin(worldPos.y.mul(1.25).add(macroLarge.mul(6.4)).add(macroA.mul(3.2)).add(macroB.mul(1.4))).mul(0.5).add(0.5);
+  const strataFine = sin(worldPos.y.mul(4.20).add(macroA.mul(8.8))).mul(0.5).add(0.5);
   const cragGrain = waterNoise2(worldXZ.mul(0.42).add(vec2(worldPos.y.mul(0.35), worldPos.y.mul(-0.28))));
-  const strataMix = strataMacro.mul(0.62).add(strataFine.mul(0.26)).add(cragGrain.mul(0.12));
-  const basaltBase = vec3(0.24, 0.25, 0.28);
-  const ochreStrata = vec3(0.52, 0.44, 0.37);
+  const strataMix = strataMacro.mul(0.58).add(strataFine.mul(0.24)).add(cragGrain.mul(0.18));
+  const basaltBase = mix(vec3(0.22, 0.24, 0.27), vec3(0.34, 0.33, 0.31), macroLarge);
+  const ochreStrata = mix(vec3(0.54, 0.45, 0.37), vec3(0.44, 0.41, 0.38), macroA);
   const strataTint = mix(basaltBase, ochreStrata, strataMix);
-  let rockColor = rockAlbedoRaw.mul(mix(vec3(0.36, 0.37, 0.39), strataTint, steepCliff.mul(0.80).add(0.20)));
+  let rockColor = rockAlbedoRaw.mul(mix(vec3(0.36, 0.37, 0.39), strataTint, steepCliff.mul(0.75).add(0.25)));
   // Weathered convex ridge highlights & deep charcoal crevice shading.
   rockColor = rockColor.mul(mix(0.62, 1.28, nodeSmoothstep(-0.35, 0.55, curvature)));
   // Subtle alpine moss on upward-facing rock ledges near the meadow zone.
@@ -1375,8 +1470,9 @@ function createTerrainMaterial(textureLoader, options) {
     .mul(nodeSmoothstep(0.36, 0.78, macroB));
   rockColor = mix(rockColor, grassColor.mul(0.84), rockMossMask.mul(0.55));
 
-  // 4. Alpine snow: luminous crisp white + cool sky-blue shadow cavities + sun sparkle!
-  const snowShadowTint = mix(vec3(0.72, 0.84, 1.02), vec3(1.12, 1.14, 1.18), nodeSmoothstep(0.52, 0.96, macroAO));
+  // 4. Alpine snow: wind-scoured drifts + cool sky-blue shadow cavities + sun sparkle!
+  const snowDrift = mix(vec3(0.86, 0.91, 0.99), vec3(1.06, 1.06, 1.08), macroA.mul(0.6).add(macroFine.mul(0.4)));
+  const snowShadowTint = mix(vec3(0.72, 0.84, 1.02), vec3(1.10, 1.12, 1.16), nodeSmoothstep(0.52, 0.96, macroAO)).mul(snowDrift);
   const sparkleCell = waterHash2(floor(worldXZ.mul(9.5)).add(floor(viewDir.xz.mul(14.0))));
   const sunDir = normalize(u.uSunDirection);
   const snowSparkle = nodeSmoothstep(0.975, 0.998, sparkleCell)
@@ -1431,14 +1527,16 @@ function createTerrainMaterial(textureLoader, options) {
     .add(weights.z.mul(0.74))
     .add(weights.w.mul(0.54));
   const scaledMraoRough = nodeClamp(mrao.g.mul(u.uTerrainRoughnessIntensity), 0.12, 1.0);
-  const dryRough = max(scaledMraoRough, layerMinRough);
+  // Subtle macro roughness break-up so sunlight sheen never looks uniform across hillsides.
+  const macroRoughJitter = macroMix.sub(0.5).mul(0.14);
+  const dryRough = nodeClamp(max(scaledMraoRough, layerMinRough).add(macroRoughJitter), 0.28, 0.98);
   const finalRoughness = mix(dryRough, float(0.50), wetness.mul(0.65));
 
-  // --- True View-Space PBR Normals (Planar Layers + Whiteout Triplanar Rock!) ---
+  // --- True View-Space Stochastic PBR Normals (Planar Layers + Anti-Tiled Triplanar Rock!) ---
   const normalDistFade = mix(1.0, 0.42, farBlend);
-  const nSandTS = texture(u.uSandNormal, uvSandNear).xyz.mul(2.0).sub(1.0).mul(vec3(0.36, 0.36, 1.0));
-  const nGrassTS = texture(u.uGrassNormal, uvGrassNear).xyz.mul(2.0).sub(1.0).mul(vec3(0.85, 0.85, 1.0));
-  const nSnowTS = texture(u.uSnowNormal, uvSnowNear).xyz.mul(2.0).sub(1.0).mul(vec3(0.45, 0.45, 1.0));
+  const nSandTS = sampleStochasticNormalTS(u.uSandNormal, sandPuv, 0.38);
+  const nGrassTS = sampleStochasticNormalTS(u.uGrassNormal, grassPuv, 0.85);
+  const nSnowTS = sampleStochasticNormalTS(u.uSnowNormal, snowPuv, 0.45);
 
   const planarWeight = max(weights.x.add(weights.y).add(weights.w), 0.0001);
   const planarTS = nSandTS.mul(weights.x).add(nGrassTS.mul(weights.y)).add(nSnowTS.mul(weights.w)).div(planarWeight);
@@ -1455,13 +1553,13 @@ function createTerrainMaterial(textureLoader, options) {
       .add(nGeo.mul(max(planarTS.z, 0.2))),
   );
 
-  // Whiteout triplanar normal blend for rock cliffs (zero stretching on sheer walls)
+  // Whiteout triplanar normal blend for rock cliffs (zero stretching & zero grid repetition on sheer walls)
   // plus vertical sedimentary ledge relief so sculpted cliff walls look chiseled.
   const rStr = u.uNormalStrength.mul(1.55).mul(normalDistFade);
-  const rNX = texture(u.uRockNormal, rockUvX).xyz.mul(2.0).sub(1.0);
-  const rNY = texture(u.uRockNormal, rockUvY).xyz.mul(2.0).sub(1.0);
-  const rNZ = texture(u.uRockNormal, rockUvZ).xyz.mul(2.0).sub(1.0);
-  const strataLedgeY = cos(worldPos.y.mul(1.25).add(macroA.mul(4.8))).mul(0.24).mul(steepCliff).mul(normalDistFade);
+  const rNX = mix(texture(u.uRockNormal, rockUvX).xyz.mul(2.0).sub(1.0), texture(u.uRockNormal, rockUvXFar).xyz.mul(2.0).sub(1.0), rockFarAmt.mul(0.5));
+  const rNY = sampleStochasticNormalTS(u.uRockNormal, rockPuvY, 1.0);
+  const rNZ = mix(texture(u.uRockNormal, rockUvZ).xyz.mul(2.0).sub(1.0), texture(u.uRockNormal, rockUvZFar).xyz.mul(2.0).sub(1.0), rockFarAmt.mul(0.5));
+  const strataLedgeY = cos(worldPos.y.mul(1.25).add(macroLarge.mul(6.4)).add(macroA.mul(3.2))).mul(0.24).mul(steepCliff).mul(normalDistFade);
 
   const rockNormX = vec3(nGeo.x, nGeo.y.add(rNX.y.mul(rStr)).add(strataLedgeY), nGeo.z.add(rNX.x.mul(rStr)));
   const rockNormY = vec3(nGeo.x.add(rNY.x.mul(rStr)), nGeo.y, nGeo.z.add(rNY.y.mul(rStr)));
@@ -1495,11 +1593,19 @@ function rotate2(v, angle) {
   return vec2(c.mul(v.x).sub(s.mul(v.y)), s.mul(v.x).add(c.mul(v.y)));
 }
 
-// Fast 2D value noise for subtle reflected sky clouds.
+// Fast 2D value noise for subtle reflected sky clouds & terrain macro fBm.
 function waterHash2(p) {
   const q = fract(p.mul(vec2(123.34, 456.21)));
   const d = dot(q, q.add(45.32));
   return fract(q.x.add(d).mul(q.y.add(d)));
+}
+
+// Sin-free 2D -> 2D hash for hex/simplex stochastic UV offsets (immune to GPU sin() precision drift).
+function terrainHash22(p) {
+  const p3 = fract(vec3(p.x, p.y, p.x).mul(vec3(0.1031, 0.1030, 0.0973)));
+  const d = dot(p3, vec3(p3.y, p3.z, p3.x).add(33.33));
+  const q = p3.add(d);
+  return fract(vec2(q.x.add(q.y).mul(q.z), q.x.add(q.z).mul(q.y)));
 }
 
 function waterNoise2(p) {

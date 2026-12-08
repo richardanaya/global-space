@@ -9,6 +9,11 @@ const PALM_ASSETS = [
   new URL('./models/palm_leaning.glb', import.meta.url).href,
 ];
 
+const PALM_REL_URLS = [
+  './models/palm_tall.glb',
+  './models/palm_leaning.glb',
+];
+
 function mulberry32(seed) {
   let a = seed >>> 0;
   return () => {
@@ -52,6 +57,76 @@ function seawardAngle(terrain, x, z) {
   if (Math.hypot(gx, gz) < 0.05) return 0;
   // Palm leans along local +X in GLB -> rotate Y by atan2(-gz, gx)
   return Math.atan2(-gz, gx);
+}
+
+/**
+ * Pure placement generator returning standard WorldModels specs for default starter
+ * beach palm trees (no hardcoded scene group — each palm is a normal deletable/movable
+ * GLB world object in WorldModels).
+ */
+export function computeDefaultBeachPalmSpecs({
+  terrain,
+  seed = 707,
+  targetCount = 44,
+  excludeCircles = [],
+} = {}) {
+  const rng = mulberry32(seed);
+  const half = terrain.regionSize * 0.47;
+  const waterY = terrain.waterLevel ?? 28;
+  const sandMin = waterY + 0.30;
+  const sandMax = (terrain.textureHeights?.sandMax ?? waterY + 1.4) + 2.3;
+  const minDist = 4.6;
+
+  const placed = [];
+  const specs = [];
+  for (let attempt = 0; attempt < 2600 && placed.length < targetCount; attempt += 1) {
+    const x = (rng() * 2 - 1) * half;
+    const z = (rng() * 2 - 1) * half;
+    const y = sampleTerrainHeight(terrain, x, z);
+    if (y < sandMin || y > sandMax) continue;
+    if (sampleTerrainNormalY(terrain, x, z) < 0.76) continue;
+
+    let blocked = false;
+    for (const ex of excludeCircles) {
+      if (Math.hypot(x - ex.x, z - ex.z) < (ex.radius ?? 8)) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    let tooClose = false;
+    for (const p of placed) {
+      if (Math.hypot(x - p.x, z - p.z) < minDist) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+
+    const isCloseToWater = (y - waterY) < 1.35;
+    const vIdx = isCloseToWater ? (rng() < 0.62 ? 1 : 0) : (rng() < 0.45 ? 1 : 0);
+    const seaYaw = seawardAngle(terrain, x, z);
+    const yaw = vIdx === 1
+      ? seaYaw + (rng() - 0.5) * 1.15
+      : rng() * Math.PI * 2;
+    const scale = (vIdx === 0 ? 0.84 : 0.80) + rng() * 0.40;
+    const tiltX = (rng() - 0.5) * 0.08;
+    const tiltZ = (rng() - 0.5) * 0.08;
+    // Consume one extra rng step to preserve exact deterministic sequence with createBeachPalms
+    rng();
+
+    placed.push({ x, z });
+    specs.push({
+      url: PALM_REL_URLS[vIdx],
+      name: vIdx === 1 ? `Beach Palm Leaning ${specs.length + 1}` : `Beach Palm Tall ${specs.length + 1}`,
+      position: [Number(x.toFixed(4)), Number(y.toFixed(4)), Number(z.toFixed(4))],
+      rotation: [Number(tiltX.toFixed(4)), Number(yaw.toFixed(4)), Number(tiltZ.toFixed(4))],
+      scale: [Number(scale.toFixed(4)), Number(scale.toFixed(4)), Number(scale.toFixed(4))],
+      collidable: false,
+    });
+  }
+  return specs;
 }
 
 /**

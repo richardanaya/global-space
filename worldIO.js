@@ -70,7 +70,7 @@ function isWorldFile(data) {
 
 export class WorldIO {
   constructor({
-    terrain, player, avatar, avatarEditor, skyEditor, blocks, primitives = null, renderer,
+    terrain, player, avatar, avatarEditor, skyEditor, blocks, primitives = null, worldModels = null, renderer,
     multiplayer, scene, modelsUrl, getAgentName, clouds = null,
   }) {
     this.terrain = terrain;
@@ -80,6 +80,7 @@ export class WorldIO {
     this.skyEditor = skyEditor;
     this.blocks = blocks;
     this.primitives = primitives;
+    this.worldModels = worldModels;
     this.renderer = renderer;
     this.multiplayer = multiplayer;
     this.scene = scene;
@@ -228,6 +229,10 @@ export class WorldIO {
     if (this.primitives) {
       const pState = this.primitives.exportState();
       if (pState.groups.length || pState.primitives.length) out.primitives = pState;
+    }
+    if (this.worldModels) {
+      const mState = this.worldModels.exportState();
+      if (mState.length) out.models = mState;
     }
     return out;
   }
@@ -435,11 +440,18 @@ export class WorldIO {
   }
 
   async _importObjects(data, fileVersion = VERSION) {
+    this.blocks?.clear?.();
     if (data.blocks?.length) {
       this.blocks.importState(data.blocks, { worldToZUp: fileVersion < 2 });
     }
-    if (data.primitives && this.primitives) {
-      await this.primitives.importState(data.primitives);
+    if (this.primitives) {
+      this.primitives.clear();
+      if (data.primitives) {
+        await this.primitives.importState(data.primitives);
+      }
+    }
+    if (this.worldModels) {
+      await this.worldModels.importState(data.models ?? []);
     }
   }
 
