@@ -114,7 +114,8 @@ export class WorldModels {
     this.onChange = onChange;
     this.loader = new GLTFLoader();
     this._gltfCache = new Map(); // url -> Promise<GLTF> (shares GPU geometry/textures across clones)
-    this.items = []; // { id, name, url, vrml, groundBase, centerXZ, object, body, collider, collidable, visible, animParts }
+    this.assets = new Map();     // assetId -> { assetId, mime, name, dataUrl, byteLength }
+    this.items = []; // { id, name, url, assetId, vrml, groundBase, centerXZ, object, body, collider, collidable, visible, animParts }
     this._nextId = 1;
     this._peerPrefix = '';
     this._peerSeq = 1;
@@ -173,8 +174,56 @@ export class WorldModels {
     }
   }
 
+  registerAsset({ assetId, dataUrl, mime = 'model/gltf-binary', name = null, byteLength = null } = {}) {
+    if (!assetId || !dataUrl) return null;
+    const existing = this.assets.get(assetId);
+    if (existing) return existing;
+    const entry = {
+      assetId,
+      dataUrl,
+      mime,
+      name: name || assetId,
+      byteLength: byteLength ?? Math.round((dataUrl.length * 3) / 4),
+    };
+    this.assets.set(assetId, entry);
+    return entry;
+  }
+
+  getAsset(assetId) {
+    return assetId ? (this.assets.get(assetId) ?? null) : null;
+  }
+
+  importAssets(assetMap) {
+    if (!assetMap || typeof assetMap !== 'object') return;
+    for (const [assetId, raw] of Object.entries(assetMap)) {
+      if (!assetId || !raw) continue;
+      if (typeof raw === 'string') {
+        this.registerAsset({ assetId, dataUrl: raw });
+      } else if (raw.dataUrl) {
+        this.registerAsset({ assetId, ...raw });
+      }
+    }
+  }
+
+  exportReferencedAssets() {
+    const out = {};
+    for (const m of this.items) {
+      if (!m.assetId || out[m.assetId]) continue;
+      const entry = this.assets.get(m.assetId);
+      if (entry?.dataUrl) {
+        out[m.assetId] = {
+          mime: entry.mime,
+          name: entry.name,
+          dataUrl: entry.dataUrl,
+        };
+      }
+    }
+    return out;
+  }
+
   async importModel({
     url = null,
+    assetId = null,
     vrml = null,
     groundBase = true,
     centerXZ = false,
@@ -189,7 +238,15 @@ export class WorldModels {
     remote = false,
   } = {}) {
     let resolvedUrl = url;
+    let resolvedAssetId = typeof assetId === 'string' && assetId ? assetId : null;
     let resolvedVrml = typeof vrml === 'string' && vrml.trim() ? vrml : null;
+
+    if (!resolvedUrl && resolvedAssetId) {
+      resolvedUrl = this.assets.get(resolvedAssetId)?.dataUrl ?? null;
+    } else if (resolvedUrl && resolvedAssetId && !this.assets.has(resolvedAssetId)) {
+      this.registerAsset({ assetId: resolvedAssetId, dataUrl: resolvedUrl, name });
+    }
+
     if (!resolvedUrl && resolvedVrml) {
       const compiled = await compileVrmlToGlbDataUrl(resolvedVrml, {
         name: name || 'VRML Object',
@@ -199,11 +256,11 @@ export class WorldModels {
       resolvedUrl = compiled.url;
       resolvedVrml = compiled.vrml;
     }
-    if (!resolvedUrl) throw new Error('importModel requires a `url` or `vrml`');
+    if (!resolvedUrl) throw new Error('importModel requires a `url`, `assetId`, or `vrml`');
     const gltf = await this._loadCachedGltf(resolvedUrl);
     const object = gltf.scene.clone(true);
     const recId = this._allocateId(id);
-    const label = name ?? (resolvedUrl.startsWith('data:') ? 'VRML Object' : resolvedUrl.split('/').pop().replace(/\.[^.]+$/, ''));
+    const label = name ?? (resolvedUrl.startsWith('data:') ? 'Imported Model' : resolvedUrl.split('/').pop().replace(/\.[^.]+$/, ''));
     object.name = label;
 
     if (Array.isArray(position) && position.length === 3) {
@@ -248,6 +305,7 @@ export class WorldModels {
       id: recId,
       name: label,
       url: resolvedUrl,
+      assetId: resolvedAssetId,
       vrml: resolvedVrml,
       groundBase: groundBase !== false,
       centerXZ: Boolean(centerXZ),
@@ -318,6 +376,7 @@ export class WorldModels {
       : src.object.scale.toArray();
     const copy = await this.importModel({
       url: src.url,
+      assetId: src.assetId,
       vrml: src.vrml,
       groundBase: src.groundBase,
       centerXZ: src.centerXZ,
@@ -424,6 +483,7 @@ export class WorldModels {
       kind: 'glb',
       name: rec.name,
       url: urlDisplay,
+      ...(rec.assetId ? { assetId: rec.assetId } : {}),
       worldPosition: rec.object.position.toArray().map((n) => Number(n.toFixed(3))),
       position: rec.object.position.toArray().map((n) => Number(n.toFixed(3))),
       rotation: [rec.object.rotation.x, rec.object.rotation.y, rec.object.rotation.z].map((n) => Number(n.toFixed(4))),
@@ -452,6 +512,8 @@ export class WorldModels {
       out.vrml = m.vrml;
       out.groundBase = m.groundBase !== false;
       if (m.centerXZ) out.centerXZ = true;
+    } else if (m.assetId) {
+      out.assetId = m.assetId;
     } else {
       out.url = m.url;
     }
@@ -462,15 +524,16 @@ export class WorldModels {
     return this.items.map((m) => this.exportItem(m));
   }
 
-  async importState(list, { remote = false } = {}) {
+  async importState(list, { remote = false, assets = null } = {}) {
+    if (assets) this.importAssets(assets);
     this.clear({ remote: true });
     if (!Array.isArray(list)) return;
     for (const item of list) {
-      if (!item?.url && !item?.vrml) continue;
+      if (!item?.url && !item?.vrml && !item?.assetId) continue;
       try {
         await this.importModel({ ...item, remote: true });
       } catch (err) {
-        console.warn('[WorldModels] Failed to import model:', item.name || item.url, err);
+        console.warn('[WorldModels] Failed to import model:', item.name || item.assetId || item.url, err);
       }
     }
     if (!remote) {

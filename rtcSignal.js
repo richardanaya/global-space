@@ -13,10 +13,44 @@ export const ICE_SERVERS = [
   { urls: 'stun:stun4.l.google.com:19302' },
 ];
 
-export function bytesToBase64Url(bytes) {
+export function bytesToBase64(bytes) {
+  const chunk = 0x8000;
   let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+export function bytesToDataUrl(bytes, mime = 'model/gltf-binary') {
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
+}
+
+export async function computeAssetId(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', view);
+      const hex = Array.from(new Uint8Array(digest).slice(0, 6))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      return `asset-${hex}`;
+    } catch { /* fall through to FNV */ }
+  }
+  // Deterministic fallback for non-secure LAN HTTP origins
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < view.length; i += 1) {
+    h1 ^= view[i];
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= view[i];
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `asset-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(4, '0').slice(0, 4)}`;
+}
+
+export function bytesToBase64Url(bytes) {
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export function base64UrlToBytes(str) {
@@ -208,6 +242,64 @@ export async function sendWorldOverChannel(dc, worldObj) {
   if (dc.readyState === 'open') {
     dc.send(JSON.stringify({ t: 'world_end', worldId, name }));
   }
+}
+
+// ---- Content-addressed binary asset transfer helpers (deduplicated per peer) ----
+
+export async function packAssetForTransfer(dataUrl) {
+  const str = String(dataUrl || '');
+  if (typeof CompressionStream === 'function') {
+    try {
+      const raw = new TextEncoder().encode(str);
+      const compressed = await deflateBytes(raw);
+      return { data: bytesToBase64Url(compressed), compressed: true, rawBytes: raw.byteLength };
+    } catch { /* fall through */ }
+  }
+  return { data: str, compressed: false, rawBytes: str.length };
+}
+
+export async function unpackAssetTransfer(data, compressed) {
+  if (compressed) {
+    const bytes = base64UrlToBytes(data);
+    return new TextDecoder().decode(await inflateBytes(bytes));
+  }
+  return String(data || '');
+}
+
+export async function sendPackedAssetOverChannel(dc, { assetId, mime, name, data, compressed }) {
+  if (!dc || dc.readyState !== 'open' || !assetId || !data) return;
+  const totalChunks = Math.max(1, Math.ceil(data.length / WORLD_CHUNK_CHARS));
+  dc.send(JSON.stringify({
+    t: 'asset_start',
+    assetId,
+    mime: mime || 'model/gltf-binary',
+    name: name || assetId,
+    chunks: totalChunks,
+    compressed: Boolean(compressed),
+  }));
+  for (let idx = 0; idx < totalChunks; idx += 1) {
+    if (dc.readyState !== 'open') return;
+    while (dc.bufferedAmount > 512 * 1024 && dc.readyState === 'open') {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const slice = data.slice(idx * WORLD_CHUNK_CHARS, (idx + 1) * WORLD_CHUNK_CHARS);
+    dc.send(JSON.stringify({ t: 'asset_chunk', assetId, idx, data: slice }));
+  }
+  if (dc.readyState === 'open') {
+    dc.send(JSON.stringify({ t: 'asset_end', assetId }));
+  }
+}
+
+export async function sendAssetOverChannel(dc, asset) {
+  if (!dc || dc.readyState !== 'open' || !asset?.assetId || !asset?.dataUrl) return;
+  const packed = await packAssetForTransfer(asset.dataUrl);
+  await sendPackedAssetOverChannel(dc, {
+    assetId: asset.assetId,
+    mime: asset.mime,
+    name: asset.name,
+    data: packed.data,
+    compressed: packed.compressed,
+  });
 }
 
 export function validateWorldFile(data) {

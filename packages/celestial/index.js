@@ -112,8 +112,8 @@ function generateStarCatalog(seed, count, radius) {
     // 1st-magnitude beacons, abundant delicate faint stars.
     const mag = Math.pow(rng(), 5.2);
     const isGalacticFaint = i < galCount && mag < 0.12;
-    sizes[i] = isGalacticFaint ? (0.48 + mag * 1.4) : (0.62 + mag * 2.65);
-    brights[i] = isGalacticFaint ? (0.28 + mag * 0.75) : (0.34 + mag * 1.25);
+    sizes[i] = isGalacticFaint ? (0.42 + mag * 0.95) : (0.52 + mag * 1.45);
+    brights[i] = isGalacticFaint ? (0.24 + mag * 0.65) : (0.30 + mag * 1.05);
     // O/B/A/F/G/K/M stellar temperature distribution (slightly skewed toward warm/white).
     temps[i] = Math.pow(rng(), 0.85);
     phases[i] = rng() * 64.0;
@@ -476,9 +476,11 @@ const renderMeteors = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uMeteorsEnabled
 });
 
 // ---- 5. Optional Aurora Borealis Curtains (Zero Cost When Intensity == 0!) --
-const renderAurora = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uAuroraIntensity]) => {
+const renderAurora = /*@__PURE__*/ Fn(([dir, uTime, uSkySunDir, uAuroraIntensity, uSpaceFactor]) => {
   const out = vec4(0.0).toVar();
-  const nightVis = smoothstep(float(-0.04), float(-0.16), uSkySunDir.y).mul(uAuroraIntensity);
+  // Aurora is an upper-atmosphere phenomenon — fade it out completely before entering orbit.
+  const atmoVis = oneMinus(smoothstep(float(0.15), float(0.85), uSpaceFactor));
+  const nightVis = smoothstep(float(-0.04), float(-0.16), uSkySunDir.y).mul(uAuroraIntensity).mul(atmoVis);
 
   If(nightVis.greaterThan(0.002).and(dir.y.greaterThan(0.03)).and(dir.y.lessThan(0.80)), () => {
     // Organic shimmering Icelandic Aurora Borealis curtains: vertically draped
@@ -783,7 +785,7 @@ function createCelestialMaterial(settings, moonAtlas, milkyWayAtlas) {
   // Far-to-near composite: Milky Way -> Aurora -> Meteors -> 4 Planets (incl. Saturn rings) -> Moon.
   const fragment = Fn(() => {
     let color = renderMilkyWay(dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap, uSpaceFactor);
-    color = composite(color, renderAurora(dir, uTime, uSkySunDir, uAuroraIntensity));
+    color = composite(color, renderAurora(dir, uTime, uSkySunDir, uAuroraIntensity, uSpaceFactor));
     color = composite(color, renderMeteors(dir, uTime, uSkySunDir, uMeteorsEnabled, uSpaceFactor));
     color = composite(color, renderPlanet(dir, 0, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime, uSpaceFactor));
     color = composite(color, renderPlanet(dir, 1, uPlanetsVisible, uPlanetScale, uPlanetGlow, uPlanetDir, uPlanetSize, uPlanetGlowBase, uPlanetColorA, uPlanetColorB, uPlanetBands, uSunDir, uSkySunDir, uTime, uSpaceFactor));
@@ -840,7 +842,7 @@ function createStarMaterial(settings, renderer, attrs) {
   const uStarSize = uniform(settings.starSize);
   const uStarOpacity = uniform(settings.starOpacity);
   const uStarsVisible = uniform(settings.starsVisible ? 1 : 0);
-  const uBasePixels = uniform(3.8);
+  const uBasePixels = uniform(2.35);
   const uPixelRatio = uniform(renderer ? renderer.getPixelRatio() : (typeof window !== 'undefined' ? window.devicePixelRatio : 1));
   const uSkySunDir = uniform(new THREE.Vector3(0.45, 0.86, 0.24).normalize());
   const uMoonDir = uniform(directionFromAngles(settings.moonElevation, settings.moonAzimuth));
@@ -870,9 +872,10 @@ function createStarMaterial(settings, renderer, attrs) {
     .or(horizon.lessThanEqual(0.0))
     .or(behindMoon);
 
-  // Brightest stars get slightly larger sprite budget for subtle 4-point diffraction spikes.
-  const isBeacon = smoothstep(0.75, 1.25, iBright);
-  const size = uBasePixels.mul(uStarSize).mul(iSize).mul(float(1.0).add(isBeacon.mul(0.95))).mul(uPixelRatio);
+  // Brightest stars get a subtle sprite margin for delicate diffraction pinpoints (never oversized blobs).
+  const isBeacon = smoothstep(0.85, 1.32, iBright);
+  const dpiScale = clamp(uPixelRatio, 1.0, 1.35);
+  const size = uBasePixels.mul(uStarSize).mul(iSize).mul(float(1.0).add(isBeacon.mul(0.32))).mul(dpiScale);
 
   const material = new THREE.PointsNodeMaterial();
   material.positionNode = iPosition;
@@ -884,21 +887,21 @@ function createStarMaterial(settings, renderer, attrs) {
     const r2 = dot(c, c);
     If(r2.greaterThan(1.0), () => { Discard(); });
 
-    // Physical atmospheric scintillation (stronger and slightly faster near horizon).
-    const airmass = clamp(float(1.0).div(max(skyDir.y, 0.08)), 1.0, 5.0);
-    const twSpeed = float(1.6).add(airmass.mul(0.75));
+    // Subtle atmospheric scintillation (gentle brightness shimmer, never large pulsing blobs).
+    const airmass = clamp(float(1.0).div(max(skyDir.y, 0.12)), 1.0, 4.0);
+    const twSpeed = float(1.4).add(airmass.mul(0.55));
     const twWave = sin(uTime.mul(twSpeed).add(iPhase))
       .mul(0.6)
       .add(sin(uTime.mul(twSpeed.mul(1.83)).add(iPhase.mul(2.3))).mul(0.4));
-    const twAmp = clamp(float(0.08).add(airmass.mul(0.085)), 0.08, 0.42).mul(oneMinus(uSpaceFactor));
+    const twAmp = clamp(float(0.04).add(airmass.mul(0.035)), 0.04, 0.18).mul(oneMinus(uSpaceFactor));
     const twinkle = float(1.0).add(twWave.mul(twAmp));
 
-    // Crisp pinpoint airy disc core + soft glow + delicate 4-point diffraction spikes on bright beacons.
-    const core = exp(r2.div(0.055).negate());
-    const halo = exp(r2.div(0.42).negate()).mul(0.24);
-    const spikeX = exp(abs(c.y).mul(16.0).negate()).mul(exp(abs(c.x).mul(3.0).negate()));
-    const spikeY = exp(abs(c.x).mul(16.0).negate()).mul(exp(abs(c.y).mul(3.0).negate()));
-    const spikes = spikeX.add(spikeY).mul(isBeacon).mul(0.45);
+    // Crisp pinpoint Airy disc core + subtle micro-halo + delicate 4-point spikes on rare 1st-mag stars.
+    const core = exp(r2.div(0.042).negate());
+    const halo = exp(r2.div(0.22).negate()).mul(0.14);
+    const spikeX = exp(abs(c.y).mul(22.0).negate()).mul(exp(abs(c.x).mul(4.5).negate()));
+    const spikeY = exp(abs(c.x).mul(22.0).negate()).mul(exp(abs(c.y).mul(4.5).negate()));
+    const spikes = spikeX.add(spikeY).mul(isBeacon).mul(0.28);
 
     const intensity = core.add(halo).add(spikes)
       .mul(iBright)

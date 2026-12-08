@@ -139,8 +139,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = false;
-renderer.toneMapping = THREE.AgXToneMapping;
-renderer.toneMappingExposure = 0.72;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.90;
 document.body.appendChild(renderer.domElement);
 
 const rendererNameEl = document.getElementById('topbar-renderer');
@@ -333,38 +333,15 @@ const bloomPassRaw = bloom(clampForBloom(sceneColorNode), uBloomStrength, 0.55, 
 
 const applyFilmicComposite = (baseNode) => {
   const uvCoord = screenUV;
-  let c = max(baseNode.rgb, vec3(0.0));
-
-  // 1. Punchy AgX Filmic S-Curve (deep clean shadows without milky lift + rich midtones)
-  const toe = vec3(0.0005, 0.0006, 0.0009);
-  const safeC = max(c.add(toe), vec3(0.0001));
-  const graded = pow(safeC, vec3(1.06)).mul(1.05);
-
-  // 2. Natural outdoor split-tone: subtle cool sky-blue shadows, warm sunlit highlights
-  const lum = dot(graded, vec3(0.2126, 0.7152, 0.0722));
-  const shadowMask = oneMinus(smoothstep(0.015, 0.32, lum));
-  const highMask = smoothstep(0.42, 1.45, lum);
-  const splitTint = mix(
-    mix(vec3(1.0, 1.0, 1.0), vec3(0.95, 0.98, 1.05), shadowMask.mul(0.50)),
-    vec3(1.035, 1.01, 0.955),
-    highMask.mul(0.45),
-  );
-  let filmColor = graded.mul(splitTint);
-
-  // 3. Smart vibrance (gently enriches muted earth/stone/skin without over-saturating foliage)
-  const maxCh = max(filmColor.r, max(filmColor.g, filmColor.b));
-  const minCh = min(filmColor.r, min(filmColor.g, filmColor.b));
-  const curSat = maxCh.sub(minCh).div(max(maxCh, float(0.001)));
-  const vibBoost = float(1.0).add(oneMinus(curSat).mul(0.12));
+  let filmColor = max(baseNode.rgb, vec3(0.0));
   const filmLum = dot(filmColor, vec3(0.2126, 0.7152, 0.0722));
-  filmColor = max(mix(vec3(filmLum), filmColor, vibBoost), vec3(0.0));
 
-  // 4. Subtle 35mm prime-lens optical vignette
+  // Subtle 35mm prime-lens optical vignette (no orange tint or artificial vibrance boost)
   const fromCenter = length(uvCoord.sub(vec2(0.5, 0.5)));
-  const lensVig = float(1.0).sub(smoothstep(0.42, 0.98, fromCenter).mul(uVignetteStrength));
+  const lensVig = float(1.0).sub(smoothstep(0.45, 1.0, fromCenter).mul(uVignetteStrength.mul(0.75)));
   filmColor = filmColor.mul(lensVig);
 
-  // 5. Anti-banding filmic micro-grain (fades smoothly in bright highlights)
+  // Anti-banding filmic micro-grain (fades smoothly in bright highlights)
   const grainSeed = dot(uvCoord.mul(vec2(1297.3, 783.7)).add(fract(time.mul(17.13)).mul(131.7)), vec2(12.9898, 78.233));
   const noise = fract(sin(grainSeed).mul(43758.5453)).sub(0.5);
   const grainWeight = oneMinus(smoothstep(0.55, 1.5, filmLum)).mul(uGrainStrength);
@@ -578,7 +555,7 @@ if (celestialBodies.starMaterial) {
   celestialBodies.starMaterial.fog = false;
   celestialBodies.starMaterial.needsUpdate = true;
 }
-celestialBodies.setStars({ starSize: 0.55 });
+celestialBodies.setStars({ starSize: 0.45 });
 const worldSunDirection = sky.material.uniforms.sunPosition.value.clone().normalize();
 const worldWind = { directionDeg: 18, direction: new THREE.Vector2(Math.cos(THREE.MathUtils.degToRad(18)), Math.sin(THREE.MathUtils.degToRad(18))), speed: 0.08 };
 window.__bootProgress?.(0.32, 'Island & ocean');
@@ -806,8 +783,8 @@ const skyState = {
   u: sky.material.uniforms,
   elevation: THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(initialSunDir.y, -1, 1))),
   azimuth: THREE.MathUtils.radToDeg(Math.atan2(initialSunDir.x, initialSunDir.z)),
-  envIntensityMin: 1.0,
-  envIntensityMax: 2.0,
+  envIntensityMin: 0.65,
+  envIntensityMax: 1.10,
   _updateSun() {
     const phi = THREE.MathUtils.degToRad(90 - this.elevation);
     const theta = THREE.MathUtils.degToRad(this.azimuth);
@@ -1214,6 +1191,8 @@ const multiplayer = new MultiplayerManager({
   onStatus: syncCornerRtc,
   onObjectEvent: (ev) => worldModels.applyRemoteEvent(ev),
   getObjectsSnapshot: () => worldModels.exportState(),
+  getAsset: (assetId) => worldModels.getAsset(assetId),
+  onAssetReceived: (asset) => worldModels.registerAsset(asset),
 });
 // Peer-scoped IDs for all dynamically created objects + live WebRTC object sync
 worldModels.setPeerPrefix(multiplayer.localId.slice(0, 6));
@@ -1407,6 +1386,33 @@ syncWorldWind = ({ directionDeg = worldWind.directionDeg, speed = worldWind.spee
 syncEnvironmentLighting();
 syncWorldWind();
 
+const SURFACE_SPACE_CUTOFF_Y = 145;
+const _spaceObjPos = new THREE.Vector3();
+const syncSpaceSurfaceObjects = (hideGround) => {
+  for (const rec of worldModels.items) {
+    rec.object.visible = Boolean(rec.visible) && (!hideGround || rec.object.position.y >= SURFACE_SPACE_CUTOFF_Y);
+  }
+  for (const b of blocks.blocks) {
+    if (!hideGround) {
+      b.mesh.visible = true;
+    } else {
+      b.mesh.getWorldPosition(_spaceObjPos);
+      b.mesh.visible = _spaceObjPos.y >= SURFACE_SPACE_CUTOFF_Y;
+    }
+  }
+  if (primitives?.groups) {
+    for (const g of primitives.groups.values()) {
+      g.group.visible = !hideGround || g.group.position.y >= SURFACE_SPACE_CUTOFF_Y;
+    }
+  }
+  if (primitives?.items) {
+    for (const p of primitives.items.values()) {
+      if (p.parentId) continue;
+      p.mesh.visible = !hideGround || p.mesh.position.y >= SURFACE_SPACE_CUTOFF_Y;
+    }
+  }
+};
+
 const timer = new THREE.Timer();
 const fpsEl = document.getElementById('topbar-fps');
 const uwShallowFog = new THREE.Color();
@@ -1458,6 +1464,10 @@ renderer.setAnimationLoop((timestamp) => {
       if (terrain.oceanSkirtMesh) terrain.oceanSkirtMesh.visible = terrain.waterEnabled;
       vegetation.group.visible = savedVegVisibleBeforeSpace;
     }
+    syncSpaceSurfaceObjects(hideSurface);
+  } else if (hideSurface) {
+    // Also hide any newly synced/spawned ground-level objects while remaining in orbit
+    syncSpaceSurfaceObjects(true);
   }
 
   if (!hideSurface) {
@@ -1513,15 +1523,15 @@ renderer.setAnimationLoop((timestamp) => {
     beerFogDensity.value = THREE.MathUtils.lerp(AIR_FOG_DENSITY, 0.044 + dark * 0.045, uwBlend);
     scene.background.copy(beerFogColor.value);
   } else if (currentSpaceFactor > 0.001) {
-    // Smoothly darken fog into deep space black so the island/ocean dissolve invisibly
-    // as you climb from 148m -> 254m, then drop fog density to exact 0.0 in orbital vacuum!
+    // Smoothly darken fog into deep space black so the island, ocean & ground objects dissolve
+    // invisibly from 148m -> 254m; in orbit keep a subtle deep-space far fade so distant objects
+    // softly fade into black instead of popping (sky dome & stars ignore scene fog).
     spaceBlendFogColor.copy(airFogColor).lerp(spaceFogColor, currentSpaceFactor);
     beerFogColor.value.copy(spaceBlendFogColor);
     if (hideSurface) {
-      beerFogDensity.value = 0.0;
+      beerFogDensity.value = 0.0024;
     } else {
-      // Smooth black depth shroud right before surface hideout (fades island, palms & platform ~99.5% before hide)
-      beerFogDensity.value = THREE.MathUtils.lerp(AIR_FOG_DENSITY, 0.025, surfaceMistT * surfaceMistT);
+      beerFogDensity.value = THREE.MathUtils.lerp(AIR_FOG_DENSITY, 0.038, surfaceMistT * surfaceMistT);
     }
     scene.background.copy(spaceBlendFogColor);
   } else {

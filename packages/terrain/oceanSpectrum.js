@@ -225,6 +225,15 @@ function createSpectralCascade({
   slopeTexture.needsUpdate = true;
 
   function buildSpectrum(windDirX, windDirZ, windSpeed) {
+    // Smoothly attenuate wave energy to exact zero at windSpeed = 0 (mirror-still calm water)
+    // while keeping full coastal JONSWAP swells for windSpeed >= 1.5 m/s.
+    const calmScale = clamp(windSpeed / 1.5, 0.0, 1.0);
+    if (calmScale <= 1e-4) {
+      h0Re.fill(0);
+      h0Im.fill(0);
+      foamField.fill(0);
+      return;
+    }
     // Effective meteorological U10 wind speed in [2.6 .. 16 m/s] with coastal
     // fetch (~22 km) so default 5 m/s produces realistic 0.5-0.8m swells and
     // stormy 12+ m/s builds dramatic 1.5m+ waves with breaking whitecaps.
@@ -258,7 +267,7 @@ function createSpectralCascade({
 
       // Convert frequency spectrum S(omega) to 2D wavenumber amplitude |h0(k)|.
       const energy = Math.max(0, (sJ * dOmegaDk / (TWO_PI * kLen)) * dirSpread * dk2);
-      const amp = Math.sqrt(energy) * amplitudeScale;
+      const amp = Math.sqrt(energy) * amplitudeScale * calmScale;
 
       h0Re[idx] = gaussRe[idx] * amp;
       h0Im[idx] = gaussIm[idx] * amp;
@@ -648,9 +657,11 @@ export class OceanSpectrum {
 
   setWindSpeed(speed) {
     const clamped = Math.max(0, speed);
-    if (Math.abs(clamped - this.windSpeed) < 0.04) return;
+    if (clamped !== 0 && Math.abs(clamped - this.windSpeed) < 0.02) return;
+    if (clamped === 0 && this.windSpeed === 0) return;
     this.windSpeed = clamped;
     this.rebuildSpectra();
+    this.update(this.lastTime);
   }
 
   update(elapsedTime) {
@@ -658,7 +669,8 @@ export class OceanSpectrum {
     this.lastTime = elapsedTime;
     this.initialized = true;
 
-    const chopScale = clamp(0.65 + (this.windSpeed / 5.0) * 0.45, 0.55, 1.55);
+    const calmScale = clamp(this.windSpeed / 1.5, 0.0, 1.0);
+    const chopScale = clamp(0.65 + (this.windSpeed / 5.0) * 0.45, 0.55, 1.55) * calmScale;
     this.cascade0.step(elapsedTime, dt, chopScale);
     this.cascade1.step(elapsedTime, dt, chopScale);
   }

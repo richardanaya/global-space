@@ -22,6 +22,8 @@ import {
   buildClientInviteUrl,
   copyText,
   unpackWorldTransfer,
+  sendAssetOverChannel,
+  unpackAssetTransfer,
 } from './rtcSignal.js';
 
 export { ICE_SERVERS, extractSignalToken };
@@ -111,6 +113,8 @@ export class MultiplayerManager {
     onWorldImport,
     onObjectEvent,
     getObjectsSnapshot,
+    getAsset,
+    onAssetReceived,
     getLocalShape,
     headless = false,
   }) {
@@ -123,17 +127,21 @@ export class MultiplayerManager {
     this.onWorldImport = onWorldImport ?? null;
     this.onObjectEvent = onObjectEvent ?? null;
     this.getObjectsSnapshot = getObjectsSnapshot ?? null;
+    this.getAsset = getAsset ?? null;
+    this.onAssetReceived = onAssetReceived ?? null;
     this.getLocalShape = getLocalShape ?? null;
     this.headless = Boolean(headless);
 
     this.localId = crypto.randomUUID();
     this.localName = '';
     this.isHost = false;
-    this.peers = new Map();         // peerId -> { pc, dc, name, playerId, isPending, isServer, _opened }
+    this.peers = new Map();         // peerId -> { pc, dc, name, playerId, isPending, isServer, _opened, _sentAssets, _sendQueue }
     this.remotes = new Map();       // playerId -> { avatar, clips, pos, yaw, anim, name, tag, _initialized }
     this._spawning = new Map();     // playerId -> Promise<remote>
     this._incomingWorlds = new Map(); // worldId -> { chunks, total, compressed, name }
     this._incomingObjChunks = new Map(); // txId -> { chunks, total }
+    this._incomingAssets = new Map(); // assetId -> { mime, name, chunks, total, compressed }
+    this._pendingAssetWaiters = new Map(); // assetId -> { promise, resolve }
     this.pendingOffers = new Map(); // offerId -> { pc, peerId, token }
     this._latestInvite = '';
     this._syncAcc = 0;
@@ -447,6 +455,8 @@ export class MultiplayerManager {
       playerId: null,
       isPending: !!opts.isPending,
       _opened: false,
+      _sentAssets: new Set(),
+      _sendQueue: Promise.resolve(),
     };
     this.peers.set(peerId, peer);
 
@@ -484,16 +494,47 @@ export class MultiplayerManager {
     peer.dc.send(JSON.stringify({ t: 'obj_chunk_end', txId }));
   }
 
+  _collectAssetIds(event) {
+    const ids = new Set();
+    if (event?.item?.assetId) ids.add(event.item.assetId);
+    if (Array.isArray(event?.items)) {
+      for (const it of event.items) {
+        if (it?.assetId) ids.add(it.assetId);
+      }
+    }
+    return [...ids];
+  }
+
+  _queuePeerObjectSend(peer, eventObj, payloadStr) {
+    if (!peer || peer.isPending || peer.dc?.readyState !== 'open') return;
+    const assetIds = this._collectAssetIds(eventObj);
+    peer._sendQueue = peer._sendQueue.then(async () => {
+      if (peer.dc?.readyState !== 'open') return;
+      for (const assetId of assetIds) {
+        if (peer._sentAssets.has(assetId)) continue;
+        const asset = this.getAsset?.(assetId);
+        if (asset?.dataUrl) {
+          await sendAssetOverChannel(peer.dc, asset);
+          peer._sentAssets.add(assetId);
+        }
+      }
+      this._sendObjPayloadToPeer(peer, payloadStr);
+    }).catch((err) => {
+      console.warn('[multiplayer] object/asset send failed:', err);
+    });
+  }
+
   sendObjectEvent(event, { exceptPeerId = null } = {}) {
     if (!event || this._activePeerCount() === 0) return;
-    const payloadStr = JSON.stringify({
+    const envelope = {
       t: 'obj',
       senderId: this.localId,
       ...event,
-    });
+    };
+    const payloadStr = JSON.stringify(envelope);
     for (const [id, peer] of this.peers) {
       if (id === exceptPeerId) continue;
-      this._sendObjPayloadToPeer(peer, payloadStr);
+      this._queuePeerObjectSend(peer, envelope, payloadStr);
     }
   }
 
@@ -517,12 +558,12 @@ export class MultiplayerManager {
         ...state,
       }));
     }
-    // P2P Host automatically syncs current world objects (VRML + GLBs) to newly joined guests!
+    // P2P Host automatically syncs current world objects (VRML + GLBs + deduplicated binary assets) to newly joined guests!
     if (this.isHost && typeof this.getObjectsSnapshot === 'function') {
       const items = this.getObjectsSnapshot();
       if (Array.isArray(items)) {
-        const snap = JSON.stringify({ t: 'obj', senderId: this.localId, op: 'sync', items });
-        this._sendObjPayloadToPeer(peer, snap);
+        const envelope = { t: 'obj', senderId: this.localId, op: 'sync', items };
+        this._queuePeerObjectSend(peer, envelope, JSON.stringify(envelope));
       }
     }
     const n = this._activePeerCount();
@@ -601,6 +642,56 @@ export class MultiplayerManager {
       return;
     }
 
+    if (msg.t === 'asset_start') {
+      const total = Math.max(1, Number(msg.chunks) || 1);
+      this._incomingAssets.set(msg.assetId, {
+        assetId: msg.assetId,
+        mime: msg.mime || 'model/gltf-binary',
+        name: msg.name || msg.assetId,
+        compressed: Boolean(msg.compressed),
+        chunks: new Array(total),
+        total,
+      });
+      if (!this._pendingAssetWaiters.has(msg.assetId)) {
+        let resolve;
+        const promise = new Promise((r) => { resolve = r; });
+        this._pendingAssetWaiters.set(msg.assetId, { promise, resolve });
+      }
+      return;
+    }
+
+    if (msg.t === 'asset_chunk') {
+      const entry = this._incomingAssets.get(msg.assetId);
+      if (entry) entry.chunks[msg.idx] = msg.data;
+      return;
+    }
+
+    if (msg.t === 'asset_end') {
+      const entry = this._incomingAssets.get(msg.assetId);
+      this._incomingAssets.delete(msg.assetId);
+      try {
+        if (entry) {
+          const dataUrl = await unpackAssetTransfer(entry.chunks.join(''), entry.compressed);
+          fromPeer._sentAssets?.add(entry.assetId);
+          this.onAssetReceived?.({
+            assetId: entry.assetId,
+            mime: entry.mime,
+            name: entry.name,
+            dataUrl,
+          });
+        }
+      } catch (err) {
+        console.warn('[multiplayer] asset receive failed:', msg.assetId, err);
+      } finally {
+        const waiter = this._pendingAssetWaiters.get(msg.assetId);
+        if (waiter) {
+          waiter.resolve();
+          this._pendingAssetWaiters.delete(msg.assetId);
+        }
+      }
+      return;
+    }
+
     if (msg.t === 'obj_chunk_start') {
       const total = Math.max(1, Number(msg.total) || 1);
       this._incomingObjChunks.set(msg.txId, { chunks: new Array(total), total });
@@ -624,13 +715,19 @@ export class MultiplayerManager {
 
     if (msg.t === 'obj') {
       if (msg.senderId === this.localId) return;
+      // Wait for any in-flight binary asset decompression referenced by this object event
+      const neededIds = this._collectAssetIds(msg);
+      for (const aid of neededIds) {
+        const waiter = this._pendingAssetWaiters.get(aid);
+        if (waiter) await waiter.promise;
+      }
       if (this.onObjectEvent) {
         await this.onObjectEvent(msg);
       }
       if (this.isHost) {
         for (const [id, peer] of this.peers) {
           if (id === fromPeer.peerId) continue;
-          this._sendObjPayloadToPeer(peer, raw);
+          this._queuePeerObjectSend(peer, msg, raw);
         }
       }
       return;

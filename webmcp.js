@@ -30,41 +30,41 @@ import { compileVrmlToGlbDataUrl } from './vrmlCompiler.js';
 const WINDLIGHT_PRESETS = {
   tropical_noon: {
     elevation: 58, azimuth: 42, turbidity: 6.5, rayleigh: 0.48, mieCoefficient: 0.004, mieDirectionalG: 0.78,
-    exposure: 0.74, cloudsEnabled: true, cloudCoverage: 0.52, cloudDarkness: 0.12, cloudAutoTint: true,
+    exposure: 0.90, cloudsEnabled: true, cloudCoverage: 0.52, cloudDarkness: 0.12, cloudAutoTint: true,
     windSpeed: 0.07, precipitation: 'none', auroraIntensity: 0,
   },
   golden_hour: {
     elevation: 9.5, azimuth: -112, turbidity: 9.2, rayleigh: 1.45, mieCoefficient: 0.011, mieDirectionalG: 0.86,
-    exposure: 0.82, cloudsEnabled: true, cloudCoverage: 0.56, cloudDarkness: 0.18, cloudAutoTint: true,
+    exposure: 0.92, cloudsEnabled: true, cloudCoverage: 0.56, cloudDarkness: 0.18, cloudAutoTint: true,
     windSpeed: 0.06, precipitation: 'none', auroraIntensity: 0,
   },
   sunset_blush: {
     elevation: 2.2, azimuth: -124, turbidity: 11.5, rayleigh: 2.15, mieCoefficient: 0.016, mieDirectionalG: 0.89,
-    exposure: 0.88, cloudsEnabled: true, cloudCoverage: 0.62, cloudDarkness: 0.24, cloudAutoTint: true,
+    exposure: 0.98, cloudsEnabled: true, cloudCoverage: 0.62, cloudDarkness: 0.24, cloudAutoTint: true,
     windSpeed: 0.05, precipitation: 'none', auroraIntensity: 0,
   },
   twilight_violet: {
     elevation: -4.8, azimuth: -132, turbidity: 8.0, rayleigh: 1.85, mieCoefficient: 0.012, mieDirectionalG: 0.82,
-    exposure: 0.92, cloudsEnabled: true, cloudCoverage: 0.45, cloudDarkness: 0.32, cloudAutoTint: true,
+    exposure: 1.02, cloudsEnabled: true, cloudCoverage: 0.45, cloudDarkness: 0.32, cloudAutoTint: true,
     windSpeed: 0.05, precipitation: 'none', auroraIntensity: 0.25,
   },
   midnight_aurora: {
     elevation: -16, azimuth: -150, turbidity: 4.5, rayleigh: 0.85, mieCoefficient: 0.005, mieDirectionalG: 0.76,
-    exposure: 0.96, cloudsEnabled: true, cloudCoverage: 0.26, cloudDarkness: 0.28, cloudAutoTint: true,
+    exposure: 1.04, cloudsEnabled: true, cloudCoverage: 0.26, cloudDarkness: 0.28, cloudAutoTint: true,
     windSpeed: 0.04, precipitation: 'none', auroraIntensity: 1.35, milkyWayIntensity: 1.45, meteorsEnabled: true,
   },
   stormy_rain: {
     elevation: 18, azimuth: -80, turbidity: 14.0, rayleigh: 0.65, mieCoefficient: 0.022, mieDirectionalG: 0.72,
-    exposure: 0.68, cloudsEnabled: true, cloudCoverage: 0.96, cloudDarkness: 0.68, cloudAutoTint: true,
+    exposure: 0.86, cloudsEnabled: true, cloudCoverage: 0.96, cloudDarkness: 0.68, cloudAutoTint: true,
     windSpeed: 0.18, precipitation: 'rain', precipitationIntensity: 1.8, auroraIntensity: 0,
   },
   snowy_alpine: {
     elevation: 24, azimuth: 68, turbidity: 9.0, rayleigh: 0.55, mieCoefficient: 0.014, mieDirectionalG: 0.75,
-    exposure: 0.78, cloudsEnabled: true, cloudCoverage: 0.82, cloudDarkness: 0.34, cloudAutoTint: true,
+    exposure: 0.94, cloudsEnabled: true, cloudCoverage: 0.82, cloudDarkness: 0.34, cloudAutoTint: true,
     windSpeed: 0.10, precipitation: 'snow', precipitationIntensity: 1.4, auroraIntensity: 0,
   },
   deep_space: {
-    elevation: 24, azimuth: 52, exposure: 0.84, cloudsEnabled: false, precipitation: 'none',
+    elevation: 24, azimuth: 52, exposure: 0.96, cloudsEnabled: false, precipitation: 'none',
     milkyWayIntensity: 1.55, starOpacity: 1.3, planetsVisible: true, meteorsEnabled: true, auroraIntensity: 0,
   },
 };

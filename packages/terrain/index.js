@@ -23,7 +23,7 @@ import {
   positionLocal, positionWorld, normalLocal, normalWorld, cameraPosition, uv, frontFacing,
   transformNormalToView,
 } from 'three/tsl';
-import { OceanSpectrum } from './oceanSpectrum.js';
+import { OceanSpectrum } from './oceanSpectrum.js?v=3';
 
 // --- constants ---
 
@@ -1774,11 +1774,13 @@ function createWaterMaterial(textureLoader, options) {
   const farDamp = float(1.0).sub(nodeSmoothstep(160.0, 480.0, length(localXZ.sub(cameraPosition.xz))));
   const dispMask = shoreMask.mul(mix(0.16, 1.0, farDamp));
 
+  const windNVert = nodeClamp(u.uWindSpeed.div(5.0), 0.0, 3.0);
+  const calmVert = nodeSmoothstep(0.0, 0.30, windNVert);
   const d0Sample = texture(u.uOceanDisp0, localXZ.mul(invL0));
   const d1Sample = texture(u.uOceanDisp1, localXZ.mul(invL1));
   const disp0 = d0Sample.rgb.mul(2.0).sub(1.0).mul(maxDisp0);
   const disp1 = d1Sample.rgb.mul(2.0).sub(1.0).mul(maxDisp1);
-  const totalDisp = disp0.add(disp1).mul(dispMask);
+  const totalDisp = disp0.add(disp1).mul(dispMask).mul(calmVert);
 
   material.positionNode = positionLocal.add(totalDisp);
   const vDepth = varying(depth, 'vDepth');
@@ -1798,6 +1800,8 @@ function createWaterMaterial(textureLoader, options) {
     const sunDir = normalize(u.uSunDirection);
     const windDir = normalize(u.uWindDirection);
     const windN = nodeClamp(u.uWindSpeed.div(5.0), 0.0, 3.0);
+    // Smoothly settles ocean swells, capillary ripples, surf foam, and surface drift to dead-calm glass at windSpeed = 0.
+    const calm = nodeSmoothstep(0.0, 0.30, windN);
 
     // 1. Exact Mipmap-Filtered Dual-Cascade Spectral Slopes + Wave Elevation + Foam.
     const s0 = texture(u.uOceanSlope0, oceanXZ.mul(invL0));
@@ -1806,12 +1810,13 @@ function createWaterMaterial(textureLoader, options) {
     const slope1 = s1.rg.mul(2.0).sub(1.0).mul(maxSlope1);
     const waveH = s0.b.mul(2.0).sub(1.0).mul(maxDisp0)
       .add(s1.b.mul(2.0).sub(1.0).mul(maxDisp1))
-      .mul(vShoreMask);
-    const fftFoam = saturate(s0.a.mul(0.85).add(s1.a.mul(0.65)));
+      .mul(vShoreMask)
+      .mul(calm);
+    const fftFoam = saturate(s0.a.mul(0.85).add(s1.a.mul(0.65))).mul(calm);
 
     // 2. Dual-Layer Baked 256x256 JONSWAP Capillary Spectral Ripples + Lacy Foam
     //    (packed in the same 2 atlas fetches -> zero extra foam texture lookups!).
-    const flowRate = mix(0.032, 0.095, nodeClamp(windN.mul(0.5), 0.0, 1.0));
+    const flowRate = mix(0.032, 0.095, nodeClamp(windN.mul(0.5), 0.0, 1.0)).mul(calm);
     const capFlowA = windDir.mul(u.uTime.mul(flowRate));
     const capFlowB = rotate2(windDir, -0.72).mul(u.uTime.mul(flowRate.mul(1.28)));
     const capUvA = oceanXZ.mul(0.165).sub(capFlowA);
@@ -1821,17 +1826,17 @@ function createWaterMaterial(textureLoader, options) {
 
     const capSlopeA = detA.rg.mul(2.0).sub(1.0);
     const capSlopeB = rotate2(detB.rg.mul(2.0).sub(1.0), -0.68);
-    const capStrength = mix(0.32, 0.54, nodeClamp(windN.mul(0.5), 0.0, 1.0));
+    const capStrength = mix(0.32, 0.54, nodeClamp(windN.mul(0.5), 0.0, 1.0)).mul(calm);
     const capDistFade = mix(1.0, 0.16, nodeSmoothstep(18.0, 220.0, camDist));
 
     // Optional user PBR normal map layer (when Water PBR is enabled in TerrainEditor).
     const pbrN = texture(u.uWaterNormal, oceanXZ.mul(0.09).sub(capFlowA.mul(0.6))).rgb.mul(2.0).sub(1.0);
-    const pbrSlope = pbrN.xy.mul(0.14).mul(u.uPBREnabled);
+    const pbrSlope = pbrN.xy.mul(0.14).mul(u.uPBREnabled).mul(calm);
 
     // Exact linear superposition of world-space partial derivatives (dY/dX, dY/dZ).
     // Gently calm distant macro slopes so the far ocean reflects the horizon sky smoothly.
     const farSlopeFade = mix(1.0, 0.24, nodeSmoothstep(180.0, 560.0, camDist));
-    const macroSlope = slope0.add(slope1).mul(1.42).mul(mix(0.35, 1.0, vShoreMask)).mul(farSlopeFade);
+    const macroSlope = slope0.add(slope1).mul(1.42).mul(mix(0.35, 1.0, vShoreMask)).mul(farSlopeFade).mul(calm);
     const microSlope = capSlopeA.mul(0.58).add(capSlopeB.mul(0.42)).mul(capStrength).add(pbrSlope).mul(capDistFade);
     const totalSlope = macroSlope.add(microSlope);
     const N = normalize(vec3(totalSlope.x.negate(), 1.0, totalSlope.y.negate()));
@@ -1870,7 +1875,7 @@ function createWaterMaterial(textureLoader, options) {
     let skyReflection = mix(skyZenith, skyHorizon, horizonMix);
 
     // Drifting sky-cloud luminance reflection.
-    const cloudReflUV = R.xz.div(ry.add(0.20)).mul(0.48).sub(windDir.mul(u.uTime.mul(0.008)));
+    const cloudReflUV = R.xz.div(ry.add(0.20)).mul(0.48).sub(windDir.mul(u.uTime.mul(0.008).mul(calm)));
     const cloudPatch = nodeSmoothstep(0.44, 0.80, waterNoise2(cloudReflUV).mul(0.65).add(waterNoise2(cloudReflUV.mul(2.3)).mul(0.35)));
     const cloudTint = mix(vec3(0.025, 0.035, 0.065), mix(vec3(0.76, 0.84, 0.92), vec3(1.0, 0.56, 0.30), sunset), daylight);
     skyReflection = mix(skyReflection, cloudTint, cloudPatch.mul(0.28).mul(nodeSmoothstep(0.02, 0.24, ry)));
@@ -1899,8 +1904,8 @@ function createWaterMaterial(textureLoader, options) {
     // Crisp dual-layer Voronoi caustics (~1.3m cell scale) with RGB chromatic
     // dispersion projected along refracted sun rays onto shallow sunlit seabeds.
     const causticProj = refractedXZ.sub(sunDir.xz.mul(d.div(max(sunDir.y, 0.34)).mul(0.42)));
-    const cUv1 = causticProj.mul(0.115).sub(windDir.mul(u.uTime.mul(0.032)));
-    const cUv2 = rotate2(causticProj.mul(0.165), 0.84).add(windDir.mul(u.uTime.mul(0.025)));
+    const cUv1 = causticProj.mul(0.115).sub(windDir.mul(u.uTime.mul(0.032).mul(calm)));
+    const cUv2 = rotate2(causticProj.mul(0.165), 0.84).add(windDir.mul(u.uTime.mul(0.025).mul(calm)));
     const dispShift = sunDir.xz.mul(0.0085).mul(nodeSmoothstep(0.15, 2.5, d));
 
     const cR = texture(u.uOceanDetail, cUv1.add(dispShift)).b.mul(0.58)
@@ -1915,7 +1920,8 @@ function createWaterMaterial(textureLoader, options) {
       .mul(exp(d.mul(-0.34).mul(darkScale)))
       .mul(daylight)
       .mul(float(1.0).sub(u.uWaterDarkness.mul(0.75)))
-      .mul(u.uRefractionEnabled);
+      .mul(u.uRefractionEnabled)
+      .mul(mix(0.15, 1.0, calm));
     const seabedLit = seabedAlbedo.mul(seabedShade)
       .add(causticRGB.mul(sunColor).mul(causticMask).mul(0.95));
 
@@ -1953,7 +1959,7 @@ function createWaterMaterial(textureLoader, options) {
       .mul(nodeSmoothstep(0.04, 0.22, d));
     const contactFroth = float(1.0).sub(nodeSmoothstep(0.0, 0.24, d))
       .mul(nodeSmoothstep(0.26, 0.72, lacyBubble.add(0.22)));
-    const shoreFoam = saturate(contactFroth.mul(0.92).add(swashLines.mul(0.62)));
+    const shoreFoam = saturate(contactFroth.mul(0.92).add(swashLines.mul(0.62))).mul(calm);
 
     // Open-ocean breaking crests & lingering foam trails driven by real 2D FFT Jacobian.
     const whitecapMask = nodeSmoothstep(0.36, 0.78, fftFoam.mul(1.45).add(lacyBubble.sub(0.48).mul(0.75)))
@@ -1973,9 +1979,10 @@ function createWaterMaterial(textureLoader, options) {
     const H = normalize(sunDir.add(V));
     const NdotH = max(dot(N, H), 0.0);
     const unresolvedVar = mix(0.0, 0.022, nodeSmoothstep(14.0, 240.0, camDist))
-      .mul(float(0.65).add(nodeClamp(windN, 0.0, 2.0).mul(0.22)));
-    const roughGlitter = sqrt(float(0.024 * 0.024).add(unresolvedVar.mul(0.65)));
-    const roughSheen = sqrt(float(0.145 * 0.145).add(unresolvedVar.mul(1.9)));
+      .mul(float(0.65).add(nodeClamp(windN, 0.0, 2.0).mul(0.22)))
+      .mul(calm);
+    const roughGlitter = sqrt(float(0.016 * 0.016).add(unresolvedVar.mul(0.65)));
+    const roughSheen = sqrt(mix(0.035 * 0.035, 0.145 * 0.145, calm).add(unresolvedVar.mul(1.9)));
 
     const specGlitter = min(ggxSmithSpecularNode(NdotH, NdotV, NdotL, roughGlitter).mul(fresnel).mul(NdotL).mul(0.95), 7.5);
     const specSheen = min(ggxSmithSpecularNode(NdotH, NdotV, NdotL, roughSheen).mul(fresnel).mul(NdotL).mul(0.55), 2.2);

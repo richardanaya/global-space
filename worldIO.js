@@ -233,6 +233,8 @@ export class WorldIO {
     if (this.worldModels) {
       const mState = this.worldModels.exportState();
       if (mState.length) out.models = mState;
+      const assets = this.worldModels.exportReferencedAssets?.();
+      if (assets && Object.keys(assets).length) out.assets = assets;
     }
     return out;
   }
@@ -451,7 +453,7 @@ export class WorldIO {
       }
     }
     if (this.worldModels) {
-      await this.worldModels.importState(data.models ?? []);
+      await this.worldModels.importState(data.models ?? [], { assets: data.assets ?? null });
     }
   }
 

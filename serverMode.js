@@ -19,6 +19,7 @@ import {
   buildClientInviteUrl,
   copyText,
   sendWorldOverChannel,
+  sendPackedAssetOverChannel,
   validateWorldFile,
   summarizeWorldFile,
 } from './rtcSignal.js';
@@ -53,6 +54,8 @@ export class DedicatedServer {
     this.currentWorldSummary = null;
     this._liveObjectOps = [];
     this._incomingObjChunks = new Map();
+    this._assets = new Map();       // assetId -> { assetId, mime, name, data, compressed }
+    this._incomingAssets = new Map();
 
     this._pktWindow = 0;
     this.pktRate = 0;
@@ -262,6 +265,8 @@ export class DedicatedServer {
       shape: null,
       lastState: null,
       connectedAt: null,
+      _sentAssets: new Set(),
+      _sendQueue: Promise.resolve(),
     };
     this.peers.set(peerId, peer);
 
@@ -313,7 +318,7 @@ export class DedicatedServer {
       }
     }
 
-    // Push current imported world (if any) automatically, OR replay live object mutations on default island!
+    // Push current imported world (if any) automatically, OR replay live object mutations + binary assets on default island!
     if (this.currentWorld) {
       this.log(`Sending world "${this.currentWorldSummary?.name}" to ${peer.name}…`, 'world');
       sendWorldOverChannel(peer.dc, this.currentWorld)
@@ -321,7 +326,9 @@ export class DedicatedServer {
         .catch((err) => this.log(`World delivery error (${peer.name}): ${err?.message || err}`, 'error'));
     } else if (this._liveObjectOps.length > 0) {
       for (const opRaw of this._liveObjectOps) {
-        this._sendObjPayloadToPeer(peer, opRaw);
+        let parsed = null;
+        try { parsed = JSON.parse(opRaw); } catch { /* ignore */ }
+        this._queuePeerObjectSend(peer, parsed, opRaw);
       }
     }
 
@@ -363,6 +370,42 @@ export class DedicatedServer {
       const sender = msg.name || fromPeer.name || 'Guest';
       this.log(`${sender}: ${String(msg.text || '')}`, 'chat');
       this._broadcast(raw, fromPeer.peerId);
+      return;
+    }
+
+    if (msg.t === 'asset_start') {
+      const total = Math.max(1, Number(msg.chunks) || 1);
+      this._incomingAssets.set(msg.assetId, {
+        assetId: msg.assetId,
+        mime: msg.mime || 'model/gltf-binary',
+        name: msg.name || msg.assetId,
+        compressed: Boolean(msg.compressed),
+        chunks: new Array(total),
+        total,
+      });
+      return;
+    }
+
+    if (msg.t === 'asset_chunk') {
+      const entry = this._incomingAssets.get(msg.assetId);
+      if (entry) entry.chunks[msg.idx] = msg.data;
+      return;
+    }
+
+    if (msg.t === 'asset_end') {
+      const entry = this._incomingAssets.get(msg.assetId);
+      this._incomingAssets.delete(msg.assetId);
+      if (entry) {
+        this._assets.set(entry.assetId, {
+          assetId: entry.assetId,
+          mime: entry.mime,
+          name: entry.name,
+          compressed: entry.compressed,
+          data: entry.chunks.join(''),
+        });
+        fromPeer._sentAssets?.add(entry.assetId);
+        this.log(`Cached shared asset "${entry.name}" (${entry.assetId})`, 'world');
+      }
       return;
     }
 
@@ -419,10 +462,40 @@ export class DedicatedServer {
       else if (msg.op === 'clear') this.log(`${actor} cleared world objects`, 'world');
       for (const [id, peer] of this.peers) {
         if (id === fromPeer.peerId) continue;
-        this._sendObjPayloadToPeer(peer, raw);
+        this._queuePeerObjectSend(peer, msg, raw);
       }
       return;
     }
+  }
+
+  _collectAssetIds(msg) {
+    const ids = new Set();
+    if (msg?.item?.assetId) ids.add(msg.item.assetId);
+    if (Array.isArray(msg?.items)) {
+      for (const it of msg.items) {
+        if (it?.assetId) ids.add(it.assetId);
+      }
+    }
+    return [...ids];
+  }
+
+  _queuePeerObjectSend(peer, msgObj, payloadStr) {
+    if (!peer || peer.isPending || peer.dc?.readyState !== 'open') return;
+    const assetIds = this._collectAssetIds(msgObj);
+    peer._sendQueue = peer._sendQueue.then(async () => {
+      if (peer.dc?.readyState !== 'open') return;
+      for (const assetId of assetIds) {
+        if (peer._sentAssets.has(assetId)) continue;
+        const stored = this._assets.get(assetId);
+        if (stored) {
+          await sendPackedAssetOverChannel(peer.dc, stored);
+          peer._sentAssets.add(assetId);
+        }
+      }
+      this._sendObjPayloadToPeer(peer, payloadStr);
+    }).catch((err) => {
+      this.log(`Asset/object relay error (${peer.name}): ${err?.message || err}`, 'error');
+    });
   }
 
   _sendObjPayloadToPeer(peer, payloadStr) {

@@ -884,9 +884,113 @@
     body.xr-active #hud,
     body.xr-active #mobile-controls,
     body.xr-active .rtc-modal,
-    body.xr-active .inv-preview-backdrop {
+    body.xr-active .inv-preview-backdrop,
+    body.xr-active .inv-import-backdrop,
+    body.xr-active .inv-drop-veil {
       display: none !important;
     }
+
+    /* ================= drag-and-drop GLB/GLTF import overlay & dialog ================= */
+    .inv-drop-veil {
+      position: fixed; inset: 0; z-index: 52; pointer-events: none;
+      display: grid; place-items: center;
+      background: rgba(5, 11, 20, 0.52);
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      opacity: 0; transition: opacity .18s ease;
+    }
+    .inv-drop-veil.is-active { opacity: 1; }
+    .inv-drop-card {
+      padding: 28px 38px; border-radius: 20px; text-align: center;
+      background: rgba(9, 16, 28, 0.86);
+      border: 1.5px dashed rgba(154, 210, 255, 0.62);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      color: #eef6ff; font-family: var(--sans);
+    }
+    .inv-drop-title { font: 500 17px/1.25 var(--sans); letter-spacing: .015em; }
+    .inv-drop-sub { margin-top: 6px; font: 400 12px/1.35 var(--sans); color: rgba(202, 222, 244, 0.72); }
+
+    .inv-import-backdrop {
+      position: fixed; inset: 0; z-index: 50;
+      display: grid; place-items: center; padding: 20px;
+      background: rgba(4, 8, 15, 0.58);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      opacity: 0; pointer-events: none;
+      transition: opacity .22s cubic-bezier(.22,1,.36,1);
+    }
+    .inv-import-backdrop.is-visible { opacity: 1; pointer-events: auto; }
+    .inv-import-dialog {
+      width: min(460px, 92vw); max-height: 82vh;
+      display: flex; flex-direction: column; gap: 14px;
+      padding: 18px 18px 16px; box-sizing: border-box;
+      border-radius: 18px;
+      background: rgba(8, 13, 22, 0.88);
+      border: 1px solid rgba(226, 238, 252, 0.18);
+      backdrop-filter: blur(24px) saturate(135%); -webkit-backdrop-filter: blur(24px) saturate(135%);
+      box-shadow: 0 28px 72px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+      color: rgba(236, 244, 255, 0.92); font-family: var(--sans);
+      transform: scale(0.965) translateY(8px);
+      transition: transform .24s cubic-bezier(.22,1,.36,1);
+    }
+    .inv-import-backdrop.is-visible .inv-import-dialog { transform: scale(1) translateY(0); }
+    .inv-import-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .inv-import-title-wrap { display: flex; flex-direction: column; gap: 3px; }
+    .inv-import-title { font: 500 16px/1.2 var(--sans); color: #f5f9ff; }
+    .inv-import-sub { font: 400 12px/1.4 var(--sans); color: rgba(202, 220, 240, 0.68); }
+    .inv-import-list {
+      display: flex; flex-direction: column; gap: 9px;
+      max-height: 46vh; overflow-y: auto; padding-right: 2px;
+      scrollbar-width: thin; scrollbar-color: rgba(180, 210, 240, 0.25) transparent;
+    }
+    .inv-import-row {
+      display: flex; flex-direction: column; gap: 7px;
+      padding: 10px 12px; border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(226, 238, 252, 0.12);
+    }
+    .inv-import-row.has-error {
+      border-color: rgba(232, 114, 104, 0.42); background: rgba(210, 80, 72, 0.08);
+    }
+    .inv-import-row-top { display: flex; align-items: center; gap: 8px; }
+    .inv-import-file {
+      flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font: 500 11.5px/1.2 var(--mono); color: rgba(206, 224, 244, 0.82);
+    }
+    .inv-import-size {
+      flex: 0 0 auto; font: 400 11px/1.2 var(--mono); color: rgba(182, 204, 228, 0.56);
+    }
+    .inv-import-skip {
+      width: 22px; height: 22px; padding: 0; border-radius: 50%; flex: 0 0 auto;
+      border: 1px solid rgba(226, 238, 252, 0.14); background: rgba(255, 255, 255, 0.05);
+      color: rgba(226, 238, 252, 0.72); font: 400 14px/1 var(--sans); cursor: pointer;
+      display: grid; place-items: center;
+    }
+    .inv-import-skip:hover { background: rgba(210, 92, 82, 0.28); color: #fff; }
+    .inv-import-name {
+      width: 100%; box-sizing: border-box;
+      padding: 8px 10px; border-radius: 8px;
+      background: rgba(4, 8, 15, 0.68); border: 1px solid rgba(226, 238, 252, 0.18);
+      color: #f4f9ff; font: 400 13px/1.3 var(--sans); outline: none;
+      transition: border-color .16s ease, box-shadow .16s ease;
+    }
+    .inv-import-name:focus {
+      border-color: rgba(148, 206, 255, 0.62);
+      box-shadow: 0 0 0 2px rgba(140, 202, 255, 0.14);
+    }
+    .inv-import-err { font: 400 11.5px/1.35 var(--sans); color: #f6b2aa; }
+    .inv-import-foot { display: flex; flex-direction: column; gap: 10px; padding-top: 2px; }
+    .inv-import-hint { font: 400 11px/1.3 var(--sans); color: rgba(186, 206, 228, 0.54); }
+    .inv-import-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+    .inv-import-toast {
+      position: fixed; z-index: 54; left: 50%; bottom: 26px;
+      transform: translate(-50%, 8px);
+      padding: 8px 16px; border-radius: 999px; pointer-events: none;
+      background: rgba(8, 15, 26, 0.88); border: 1px solid rgba(140, 208, 255, 0.38);
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      color: #e6f4ff; font: 500 12px/1.2 var(--sans);
+      opacity: 0; transition: opacity .22s ease, transform .22s ease;
+    }
+    .inv-import-toast.is-shown { opacity: 1; transform: translate(-50%, 0); }
 
     /* ================= centered 3D Inventory Item Preview dialog ================= */
     .inv-preview-backdrop {
@@ -1529,9 +1633,9 @@
       "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
       "global-space-avatar": "./packages/avatar/index.js",
-      "global-space-terrain": "./packages/terrain/index.js",
+      "global-space-terrain": "./packages/terrain/index.js?v=3",
       "global-space-sky": "./packages/sky/index.js",
-      "global-space-celestial": "./packages/celestial/index.js",
+      "global-space-celestial": "./packages/celestial/index.js?v=4",
       "global-space-vegetation": "./packages/vegetation/index.js",
       "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.19.3/rapier.mjs"
     }
@@ -1769,10 +1873,10 @@
   <script type="module">
     const isServerMode = new URLSearchParams(window.location.search).get('mode') === 'server';
     if (isServerMode) {
-      const { startServerMode } = await import('./serverMode.js');
+      const { startServerMode } = await import('./serverMode.js?v=3');
       startServerMode();
     } else {
-      await import('./clientApp.js');
+      await import('./clientApp.js?v=3');
     }
   </script>
 </body>
