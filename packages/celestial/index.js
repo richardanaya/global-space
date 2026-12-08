@@ -139,9 +139,9 @@ const composite = /*@__PURE__*/ Fn(([dst, src]) => {
 // ---- 1. Milky Way (1 Hardware-Filtered Atlas Fetch + GPU Early-Out!) ------
 const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uMilkyWayIntensity, uMilkyWayMap, uSpaceFactor]) => {
   const out = vec4(0.0).toVar();
-  // Smooth astronomical twilight emergence, OR full 360° glory in outer space!
+  // Smooth astronomical twilight emergence, OR gentle cosmic prominence in outer space!
   const skyNight = smoothstep(float(-0.02), float(-0.17), uSkySunDir.y);
-  const effIntensity = max(uMilkyWayIntensity, uSpaceFactor.mul(1.75));
+  const effIntensity = uMilkyWayIntensity.mul(mix(float(1.0), float(1.15), uSpaceFactor));
   const nightVis = max(skyNight, uSpaceFactor).mul(effIntensity);
   const galNorth = vec3(GAL_NORTH_VEC.x, GAL_NORTH_VEC.y, GAL_NORTH_VEC.z);
   const galRight = vec3(GAL_RIGHT_VEC.x, GAL_RIGHT_VEC.y, GAL_RIGHT_VEC.z);
@@ -178,8 +178,8 @@ const renderMilkyWay = /*@__PURE__*/ Fn(([dir, uSkySunDir, uMoonDir, uSunDir, uM
 
     // Smooth Gaussian latitude edge envelope ensures ZERO visible galactic band cutoff!
     const latEnvelope = smoothstep(0.45, 0.18, abs(galLat));
-    col = col.mul(horizon).mul(latEnvelope).mul(nightVis).mul(moonWash).mul(0.58);
-    const alpha = clamp(length(col).mul(2.2), 0.0, 1.0);
+    col = col.mul(horizon).mul(latEnvelope).mul(nightVis).mul(moonWash).mul(0.24);
+    const alpha = clamp(length(col).mul(2.0), 0.0, 1.0);
     out.assign(vec4(col, alpha));
   });
 

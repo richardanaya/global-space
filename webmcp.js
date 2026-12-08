@@ -51,7 +51,7 @@ const WINDLIGHT_PRESETS = {
   midnight_aurora: {
     elevation: -16, azimuth: -150, turbidity: 4.5, rayleigh: 0.85, mieCoefficient: 0.005, mieDirectionalG: 0.76,
     exposure: 1.04, cloudsEnabled: true, cloudCoverage: 0.26, cloudDarkness: 0.28, cloudAutoTint: true,
-    windSpeed: 0.04, precipitation: 'none', auroraIntensity: 1.35, milkyWayIntensity: 1.45, meteorsEnabled: true,
+    windSpeed: 0.04, precipitation: 'none', auroraIntensity: 1.35, milkyWayIntensity: 1.0, meteorsEnabled: true,
   },
   stormy_rain: {
     elevation: 18, azimuth: -80, turbidity: 14.0, rayleigh: 0.65, mieCoefficient: 0.022, mieDirectionalG: 0.72,
@@ -65,7 +65,7 @@ const WINDLIGHT_PRESETS = {
   },
   deep_space: {
     elevation: 24, azimuth: 52, exposure: 0.96, cloudsEnabled: false, precipitation: 'none',
-    milkyWayIntensity: 1.55, starOpacity: 1.3, planetsVisible: true, meteorsEnabled: true, auroraIntensity: 0,
+    milkyWayIntensity: 1.0, starOpacity: 1.3, planetsVisible: true, meteorsEnabled: true, auroraIntensity: 0,
   },
 };
 
